@@ -25,7 +25,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site/downloads
-          cp -r index.html 404.html download.html favicon.svg CNAME .nojekyll css js images _site/
+          cp -r index.html 404.html download.html CNAME .nojekyll css js images _site/
           # the PC edition download is always built from the unity/ folder, so it can never go stale
           mkdir -p /tmp/pkg && cp -r unity /tmp/pkg/Zombified-Unity && rm -f /tmp/pkg/Zombified-Unity/.gitignore
           (cd /tmp/pkg && zip -qr "$GITHUB_WORKSPACE/_site/downloads/Zombified-Unity-Project.zip" Zombified-Unity)
