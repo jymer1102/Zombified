@@ -1,0 +1,46 @@
+# Builds the website and the Unity download from this one repository, then publishes to GitHub Pages.
+# One-time setup: repo Settings > Pages > Build and deployment > Source = "GitHub Actions".
+name: Deploy Zombified
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site/downloads
+          cp -r index.html 404.html download.html favicon.svg CNAME .nojekyll css js images _site/
+          # the PC edition download is always built from the unity/ folder, so it can never go stale
+          mkdir -p /tmp/pkg && cp -r unity /tmp/pkg/Zombified-Unity && rm -f /tmp/pkg/Zombified-Unity/.gitignore
+          (cd /tmp/pkg && zip -qr "$GITHUB_WORKSPACE/_site/downloads/Zombified-Unity-Project.zip" Zombified-Unity)
+          ls -la _site _site/downloads
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
