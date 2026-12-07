@@ -1,5 +1,7 @@
 # ZOMBIFIED
 
+An 3D zombie shooter. Dodge waves of zombies in an arena directly in your browser.
+
 A zombie shooter in two editions, one repository.
 
 | Edition | Where | What |
