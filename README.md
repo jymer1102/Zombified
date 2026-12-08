@@ -25,7 +25,7 @@ The **DOWNLOAD PC EDITION** button on the menu serves `downloads/Zombified-Unity
 4. Push to `main` (or run the workflow from the Actions tab).
 
 ## Browser edition
-Controls: WASD move - Shift sprint - Ctrl or C crouch (hold = prone, while sprinting = slide) - Space jump - LMB fire - RMB aim - T reload - R knife - Z pistol/rifle - 1/2/3 or wheel - Q grenade - F flashlight - E interact - `[` `]` brightness - Esc pause.
+Controls (all of them can be changed in Settings > Keybinds): WASD move - Shift sprint - Ctrl or C crouch (tap = crouch and stay, hold = prone and stay, press again = stand, while sprinting = slide) - Space jump - LMB fire - RMB aim - R reload - 1/2/3 (or wheel) knife/pistol/rifle - Q grenade - F flashlight - E interact - `[` `]` brightness - Esc pause.
 URL options: `?q=low|medium|high`, `?level=1..5`.
 Three.js loads from the jsDelivr CDN; if a school filter blocks it, vendor it (see "Vendoring Three.js" below).
 

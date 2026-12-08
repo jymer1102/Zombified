@@ -1,6 +1,6 @@
-:root { --red: #c01818; --bone: #e6e1d4; --dark: #0a0505; }
+:root { --horror: 'Creepster', 'Impact', 'Arial Black', sans-serif; --typed: 'Special Elite', 'Courier New', monospace; --red: #c01818; --bone: #e6e1d4; --dark: #0a0505; }
 * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--bone); font-family: 'Impact', 'Arial Black', 'Segoe UI', sans-serif; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--bone); font-family: 'Creepster', 'Impact', 'Arial Black', 'Segoe UI', sans-serif; letter-spacing: 1px; }
 #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: none; }
 .hidden { display: none !important; }
 #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 2px 6px #000; }
@@ -49,3 +49,30 @@ input[type=range] { width: 220px; accent-color: #c01818; } select { font: inheri
 #loadbar { width: 300px; height: 6px; background: #221; overflow: hidden; } #loadbar i { display: block; height: 100%; width: 40%; background: var(--red); animation: lb 1.1s infinite ease-in-out; } @keyframes lb { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
 
 a.dl { color: #ff8a70; font-size: 20px; letter-spacing: 3px; text-decoration: none; border-bottom: 1px solid #5a0f0f; padding: 4px 2px; } a.dl:hover { color: #fff; }
+
+/* ---- horror typography: Creepster for titles / banners / numbers, Special Elite (typewriter) for small text ---- */
+#hp, #ammo, #score, #level, h1, h2, h3, #banner, .popup, .dnum { font-family: var(--horror); }
+#kills, #gren, #wname, #prompt, #loadtext, button, a.btn, label, a.dl, .cap { font-family: var(--typed); }
+button, a.btn { font-size: 24px; } #prompt { font-size: 24px; } h1 { letter-spacing: 10px; text-shadow: 0 0 30px #600, 0 0 8px #a00, 0 6px 0 #000; }
+.controls, .note, #tip { font-family: var(--typed); } #hp { font-size: 96px; } #ammo { font-size: 84px; } #level { font-size: 52px; } #score { font-size: 52px; }
+h3 { font-size: 44px; margin: 14px 0 0; color: var(--red); letter-spacing: 3px; font-weight: normal; }
+#banner.long { font-size: min(7.5vw, 84px); letter-spacing: 3px; text-shadow: 0 0 22px #600, 0 3px 0 #000; }
+
+/* ---- weapon bar: one square per weapon, small number = the key that selects it ---- */
+#wbar { left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 10px; }
+.wslot { position: relative; width: 84px; height: 66px; background: rgba(8, 4, 4, 0.62); border: 2px solid rgba(120, 90, 80, 0.55); display: flex; align-items: center; justify-content: center; }
+.wslot canvas { width: 72px; height: 36px; opacity: 0.9; } .wslot i { position: absolute; left: 5px; top: 1px; font-style: normal; font-size: 18px; font-family: var(--typed); color: #e8d0a0; }
+.wslot em { position: absolute; right: 5px; bottom: 2px; font-style: normal; font-size: 13px; font-family: var(--typed); color: #cfc7b0; }
+.wslot.sel { border-color: #e03020; background: rgba(60, 8, 8, 0.7); box-shadow: 0 0 14px rgba(200, 30, 20, 0.55); } .wslot.sel canvas { opacity: 1; filter: drop-shadow(0 0 4px rgba(255, 80, 60, 0.7)); }
+.wslot.locked { opacity: 0.32; } .wslot.empty em { color: #e02020; }
+/* ---- reload status circle around the crosshair ---- */
+#rring { left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; opacity: 0; transition: opacity 0.12s; --p: 0;
+  background: conic-gradient(#f0d9a0 calc(var(--p) * 1turn), rgba(255, 255, 255, 0.14) 0); -webkit-mask: radial-gradient(circle, transparent 29px, #000 30px, #000 36px, transparent 37px); mask: radial-gradient(circle, transparent 29px, #000 30px, #000 36px, transparent 37px); }
+#rring.on { opacity: 0.95; } #rring i { display: none; }
+#clickplay { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%); z-index: 9; font-size: 56px; color: var(--red); font-family: var(--horror); text-shadow: 0 0 20px #600, 0 3px 0 #000; animation: flick 3s infinite; pointer-events: none; }
+/* ---- keybinds editor ---- */
+#settings { justify-content: flex-start; overflow-y: auto; } #settings > :first-child { margin-top: auto; } #settings > :last-child { margin-bottom: auto; }
+#keybinds { width: min(92vw, 640px); display: grid; grid-template-columns: 1fr 120px 120px; gap: 6px 8px; align-items: center; text-align: left; font-family: var(--typed); font-size: 16px; padding: 6px 0 4px; }
+#keybinds .h { color: #a33; letter-spacing: 2px; font-size: 13px; } #keybinds .h:not(:first-child) { text-align: center; }
+#keybinds button.kb { width: 100%; padding: 6px 0; font-size: 16px; letter-spacing: 1px; font-family: var(--typed); } #keybinds button.kb.listen { background: #5a0f0f; border-color: #ff3a2a; animation: flick 0.8s infinite; } #keybinds button.kb.empty { color: #666; }
+button.small { width: min(86vw, 280px); padding: 8px 0; font-size: 16px; }

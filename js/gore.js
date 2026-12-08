@@ -107,7 +107,7 @@ export class Gore {
     this.scene = scene; this.world = world; this.S = S; this.q = q; this.audio = audio; this.budget = 10; this.hits = []; this.fountains = []; this.pools = []; this.gibList = [];
     const dm = (tex, rough) => new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: rough, metalness: 0, color: 0xffffff });
     this.blood = new DecalRing(scene, q.decals, S.blood.map((t) => dm(t, 0.12))); this.holes = new DecalRing(scene, 90, [dm(S.hole, 0.9)]);
-    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [dm(S.pool, 0.08)]);
+    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [dm(S.pool, 0.08)]); this.cracks = new DecalRing(scene, 28, [dm(S.crack, 1)]);
     const P = q.particles, splash = (x, y, z, nx, ny, nz) => this.splat({ x, y, z }, { x: nx, y: ny, z: nz }, rand(0.1, 0.32));
     const mk = (o) => new Particles(scene, Object.assign({ world }, o));
     this.drops = mk({ max: Math.floor(1800 * P), texture: S.soft, color: 0x6a0508, gravity: 11, stretch: 0.045, collide: true, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.3) splash(x, y, z, nx, ny, nz); } });
@@ -119,7 +119,8 @@ export class Gore {
     this.splinters = mk({ max: Math.floor(300 * P), texture: S.soft, color: 0x5a3a1a, gravity: 10, stretch: 0.04, collide: true, bounce: 0.3 });
     this.flash = mk({ max: 40, texture: S.star, color: 0xffd9a0, additive: true, fadePow: 1.5, spin: 2 });
     this.fire = mk({ max: Math.floor(200 * P), texture: S.puff, color: 0xff7a22, additive: true, alpha: 1.3, grow: 3, gravity: -2, drag: 1.5, fadePow: 1.1, spin: 1 });
-    this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire];
+    this.rubble = mk({ max: Math.floor(320 * P), texture: S.soft, color: 0x5a554c, gravity: 12, stretch: 0.012, collide: true, bounce: 0.35, fadePow: 0.8 });
+    this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire, this.rubble];
     // gib pool
     this.gibGeo = new THREE.BoxGeometry(1, 1, 1); this.gibMat = new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.25 });
     for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(this.gibGeo, this.gibMat); m.visible = false; m.castShadow = true; scene.add(m); this.gibList.push({ m, v: new THREE.Vector3(), w: new THREE.Vector3(), life: 0, bounced: 0 }); }
@@ -179,6 +180,15 @@ export class Gore {
     else { this.dust.burst(p.x, p.y, p.z, nn, 5, 0.4, 2, 35, 0.15, 0.35, 0.6, 1.2); this.sparks.burst(p.x, p.y, p.z, refl, 4, 2, 6, 40, 0.01, 0.02, 0.15, 0.4); this.splinters.burst(p.x, p.y, p.z, nn, 4, 1, 4, 55, 0.01, 0.02, 0.4, 0.8); this.bulletHole(p, n, 0.11); }
     if (this.audio) this.audio.play(surf === 'metal' ? 'ricochet' : surf === 'wood' ? 'impactWood' : 'impact', { vol: surf === 'metal' ? 0.35 : 0.5, pos: p, minGap: 0.03 });
   }
+  // a zombie tearing out of the ground: cracked earth decal, dirt cloud, flying rubble
+  emerge(x, z, k = 1, burst = false) {
+    const U = new THREE.Vector3(0, 1, 0), P = this.q.particles;
+    if (!burst) this.cracks.spawn({ x, y: 0, z }, { x: 0, y: 1, z: 0 }, 1.5 * k, 1.5 * k, 0, rand(0, TAU));
+    this.dust.burst(x, 0.05, z, U, Math.round((burst ? 18 : 8) * k * P), 1, burst ? 5 : 2.5, burst ? 75 : 55, 0.3, 0.8, 0.9, 1.9);
+    this.rubble.burst(x, 0.05, z, U, Math.round((burst ? 26 : 8) * k * P), 2, burst ? 8 : 4, burst ? 60 : 40, 0.035, 0.085, 0.9, 1.8);
+    if (burst) this.chunks.burst(x, 0.05, z, U, Math.round(5 * P), 1, 3, 50, 0.04, 0.08, 0.8, 1.4);
+  }
+  emergeDust(x, z, k = 1) { const U = new THREE.Vector3(0, 1, 0), P = this.q.particles; this.dust.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 0.5, 2, 50, 0.25, 0.6, 0.8, 1.5); this.rubble.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 1, 3.2, 45, 0.03, 0.06, 0.6, 1.2); }
   exitHole(p, n, surf) { this.dust.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 4, 0.4, 1.6, 35, 0.15, 0.3, 0.6, 1.1); if (surf === 'wood') this.splinters.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 8, 2, 6, 40, 0.012, 0.03, 0.4, 0.9); this.bulletHole(p, n, 0.14); }
 
   muzzle(p, dir, scale) {
@@ -202,7 +212,7 @@ export class Gore {
 
   reset(world) {
     this.world = world; for (const p of this.all) { p.world = world; p.life.fill(0); }
-    for (const r of [this.blood, this.holes, this.scorches, this.poolRing]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
+    for (const r of [this.blood, this.holes, this.scorches, this.poolRing, this.cracks]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
     this.pools.length = 0; this.fountains.length = 0; this.gibList.forEach((g) => { g.life = 0; g.m.visible = false; }); this.flashLight.intensity = 0; this.flashT = 0;
   }
 

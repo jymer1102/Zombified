@@ -1,12 +1,12 @@
 // Zombies: procedural model, animation, AI (vision cone, hearing, stealth), flow-field navigation incl. stairs, death/gore.
 import * as THREE from 'three';
-import { rand, pick, clamp, lerp, TAU, DEG } from './util.js';
+import { rand, pick, clamp, lerp, smooth as smoothstep, TAU, DEG } from './util.js';
 import { rayBox, FH } from './world.js';
 
 const TIERS = {
-  regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [0.7, 0.8, 0.65] },
-  strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.55, 0.62, 0.5] },
-  boss: { hp: 900, scale: 1.6, speed: 3.4, dmg: 38, reach: 2.5, tint: [0.55, 0.5, 0.5] },
+  regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [1.0, 1.0, 1.0] },
+  strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.82, 0.88, 0.82] },
+  boss: { hp: 900, scale: 1.6, speed: 3.4, dmg: 38, reach: 2.5, tint: [0.78, 0.66, 0.68] },
 };
 // hit boxes in model space (facing +z), zone names match the weapon table
 const HB = [
@@ -27,7 +27,9 @@ function shared(mats) {
   SHARED = {
     pelvis: box(0.34, 0.22, 0.2), torso: box(0.42, 0.58, 0.24), head: new THREE.SphereGeometry(1, 12, 10), neck: box(0.07, 0.1, 0.07),
     upperArm: cap(0.055, 0.2), foreArm: cap(0.045, 0.2), thigh: cap(0.075, 0.3), shin: cap(0.06, 0.3), foot: box(0.1, 0.06, 0.26), hand: new THREE.SphereGeometry(1, 8, 6), eye: new THREE.SphereGeometry(0.03, 6, 6), jaw: box(0.1, 0.03, 0.1),
-    eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pants, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
+    eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pantsMat, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
+    bone: new THREE.MeshStandardMaterial({ color: 0xcfc6a8, roughness: 0.6 }), tooth: new THREE.MeshStandardMaterial({ color: 0xb8ab82, roughness: 0.5 }), hairMat: [0x15110d, 0x3a2a18, 0x6a6a68, 0x0a0a0a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })),
+    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), rib: new THREE.BoxGeometry(0.2, 0.014, 0.012), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), brow: box(0.2, 0.03, 0.05), nose: box(0.03, 0.06, 0.04), tooth1: box(0.012, 0.022, 0.012), strip: box(0.07, 0.2, 0.012),
   };
   return SHARED;
 }
@@ -36,19 +38,29 @@ export class Zombie {
   constructor(game) {
     this.g = game; const S = shared(game.zmats); this.S = S;
     this.group = new THREE.Group(); this.model = new THREE.Group(); this.group.add(this.model);
-    this.skin = game.zmats.skin.clone(); const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
+    this.skin = game.zmats.skin[0].clone(); this.shirtMeshes = []; this.pantMeshes = []; const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
     const piv = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
-    this.pelvis = piv(this.model, 0, 1.0, 0); M(S.pelvis, S.pants, 0, 0, 0, this.pelvis);
-    this.torso = piv(this.pelvis, 0, 0.1, 0); M(S.torso, S.cloth, 0, 0.29, 0, this.torso);
-    this.head = piv(this.torso, 0, 0.62, 0); const hm = M(S.head, this.skin, 0, 0.12, 0, this.head); hm.scale.set(0.1, 0.125, 0.115); M(S.neck, this.skin, 0, 0, 0.02, this.head); M(S.jaw, S.flesh, 0, 0.03, 0.05, this.head);
+    this.pelvis = piv(this.model, 0, 1.0, 0); this.pantMeshes.push(M(S.pelvis, S.pants, 0, 0, 0, this.pelvis));
+    this.torso = piv(this.pelvis, 0, 0.1, 0); this.shirtMeshes.push(M(S.torso, S.cloth, 0, 0.29, 0, this.torso));
+    this.head = piv(this.torso, 0, 0.62, 0); const hm = M(S.head, this.skin, 0, 0.12, 0, this.head); hm.scale.set(0.1, 0.125, 0.115); M(S.neck, this.skin, 0, 0, 0.02, this.head); this.jaw = M(S.jaw, S.flesh, 0, 0.03, 0.05, this.head);
+    M(S.brow, this.skin, 0, 0.17, 0.085, this.head); M(S.nose, this.skin, 0, 0.115, 0.115, this.head);   // brow ridge + nose
+    for (let i = 0; i < 5; i++) M(S.tooth1, S.tooth, -0.032 + i * 0.016, 0.052, 0.095 + (i % 2) * 0.004, this.head);   // teeth
+    this.hair = M(S.head, S.hairMat[0], 0, 0.145, -0.012, this.head); this.hair.scale.set(0.108, 0.1, 0.118); this.hair.castShadow = false;
     this.eyes = piv(this.head, 0, 0, 0); for (const s of [-1, 1]) M(S.eye, S.eyeMat, 0.05 * s, 0.15, 0.095, this.eyes);
     this.arm = []; this.fore = []; this.thigh = []; this.shin = [];
     for (const s of [-1, 1]) {
-      const ua = piv(this.torso, 0.27 * s, 0.52, 0); M(S.upperArm, S.cloth, 0, 0, 0, ua); const fa = piv(ua, 0, -0.3, 0); M(S.foreArm, this.skin, 0, 0, 0, fa); const h = M(S.hand, this.skin, 0, -0.34, 0, fa); h.scale.set(0.035, 0.045, 0.03);
+      const ua = piv(this.torso, 0.27 * s, 0.52, 0); this.shirtMeshes.push(M(S.upperArm, S.cloth, 0, 0, 0, ua)); const fa = piv(ua, 0, -0.3, 0); M(S.foreArm, this.skin, 0, 0, 0, fa); const h = M(S.hand, this.skin, 0, -0.34, 0, fa); h.scale.set(0.035, 0.045, 0.03);
       this.arm.push(ua); this.fore.push(fa);
-      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); M(S.thigh, S.pants, 0, 0, 0, th); const sh = piv(th, 0, -0.45, 0); M(S.shin, S.pants, 0, 0, 0, sh); M(S.foot, S.rubber, 0, -0.46, 0.05, sh);
+      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); this.pantMeshes.push(M(S.thigh, S.pants, 0, 0, 0, th)); const sh = piv(th, 0, -0.45, 0); this.pantMeshes.push(M(S.shin, S.pants, 0, 0, 0, sh)); M(S.foot, S.rubber, 0, -0.46, 0.05, sh);
       this.thigh.push(th); this.shin.push(sh);
     }
+    // exposed ribs through a torn shirt, ragged shirt strips, boss spikes
+    this.ribs = new THREE.Group(); this.torso.add(this.ribs); M(S.torso, S.flesh, 0, 0.22, 0.012, this.ribs).scale.set(0.5, 0.45, 1);
+    for (let i = 0; i < 4; i++) M(S.rib, S.bone, 0.0, 0.11 + i * 0.045, 0.128, this.ribs);
+    this.ribs.position.set(0.07, 0, 0.0); this.strips = [];
+    for (let i = 0; i < 4; i++) { const st = M(S.strip, S.cloth, -0.15 + i * 0.1, -0.1, 0.13, this.torso); st.rotation.x = 0.15 + (i % 2) * 0.12; this.strips.push(st); this.shirtMeshes.push(st); }
+    this.spikes = new THREE.Group(); this.torso.add(this.spikes); for (let i = 0; i < 5; i++) { const sp = M(S.spikeGeo, S.spike, (i - 2) * 0.1, 0.55 - Math.abs(i - 2) * 0.03, -0.17, this.spikes); sp.rotation.x = -1.2 - (i % 2) * 0.2; sp.rotation.z = (i - 2) * 0.2; }
+    for (const sx of [-1, 1]) { const sp = M(S.spikeGeo, S.spike, 0.3 * sx, 0.62, 0, this.spikes); sp.rotation.z = -sx * 1.1; sp.scale.set(1.4, 1.2, 1.4); }
     game.scene.add(this.group); this.group.visible = false; this.state = 'gone'; this.p = { x: 0, y: 0, z: 0 };
   }
 
@@ -58,9 +70,15 @@ export class Zombie {
     const sc = T.scale; this.model.scale.set(tier === 'strong' ? 1.32 : sc, tier === 'strong' ? 1.2 : sc, tier === 'strong' ? 1.25 : sc); this.sc = sc;
     const k = rand(0, 1); this.skin.color.setRGB(T.tint[0] * (0.8 + 0.3 * k), T.tint[1] * (0.85 + 0.2 * k), T.tint[2] * (0.8 + 0.3 * k));
     this.model.rotation.set(0, 0, 0); this.model.position.set(0, 0, 0); this.head.visible = true; this.model.visible = true; this.eyes.visible = true;
+    // random look: skin tone, shirt, jeans, hair, wounds. Everything is a shared material so this is free.
+    const gm = this.g.zmats, sk = Math.floor(rand(0, gm.skin.length)), sh = Math.floor(rand(0, gm.shirts.length)), pa = Math.floor(rand(0, gm.pants.length));
+    if (this.skin.map !== gm.skin[sk].map) { this.skin.map = gm.skin[sk].map; this.skin.bumpMap = gm.skin[sk].bump; }
+    for (const m of this.shirtMeshes) m.material = gm.shirts[sh]; for (const m of this.pantMeshes) m.material = gm.pants[pa];
+    this.hair.visible = tier !== 'boss' && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss'; this.spikes.visible = tier === 'boss';
+    for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = 0.03 - (Math.random() < 0.3 ? 0.035 : 0);
     this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
     this.senseT = rand(0, 0.15); this.sensed = false; this.groanT = rand(2, 6); this.atkCd = 0.5; this.winding = false; this.windT = 0; this.lost = 0; this.invT = 0; this.last = { x, z };
-    this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
+    this.emerge = 0; this.emergeT = 0; this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
     this.group.visible = true; this.syncTransform();
   }
   get alive() { return this.state !== 'dead' && this.state !== 'gone'; }
@@ -88,14 +106,14 @@ export class Zombie {
     g.hud.damageNumber(h.point, h.damage, h.zone === 'head');
     this.aggro();
     if (killed) this.die(h);
-    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.tier === 'boss' && h.damage < 60) && this.state !== 'attack') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
+    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.tier === 'boss' && h.damage < 60) && this.state !== 'attack' && this.state !== 'emerge') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
     return killed;
   }
-  aggro() { if (!this.alive) return; if (this.state !== 'attack' && this.state !== 'flinch') this.state = 'chase'; this.lost = 0; }
+  aggro() { if (!this.alive || this.state === 'emerge') return; if (this.state !== 'attack' && this.state !== 'flinch') this.state = 'chase'; this.lost = 0; }
   alert(x, z) { if (this.state === 'idle' || this.state === 'patrol' || this.state === 'investigate') { this.state = 'investigate'; this.wander.x = x; this.wander.z = z; this.noiseT = 0; } }
 
   die(h) {
-    const g = this.g; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
+    const g = this.g; this.sinkFlag = this.state === 'emerge'; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
     const head = h.zone === 'head' && !h.explosion; g.onKill(this, head);
     g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'boss' ? 0.7 : 1 });
     const fwd = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; const dot = h.dir.x * fwd.x + h.dir.z * fwd.z; this.fallDir = dot < 0 ? -1 : 1; this.fallRoll = rand(-0.4, 0.4);
@@ -135,6 +153,7 @@ export class Zombie {
     if (this.state === 'gone') return; const g = this.g, P = g.player;
     this.flinchImmune -= dt; this.last.x = this.p.x; this.last.z = this.p.z; this.walkT = 0;
     if (this.state === 'dead') return this.updateDead(dt);
+    if (this.state === 'emerge') { this.updateEmerge(dt); return; }
     if (g.over) { this.animate(dt); return; }
     this.atkCd -= dt; this.senseT -= dt; this.groanT -= dt;
     if (this.senseT <= 0) { this.senseT = 0.14; this.sensed = this.senses(); if (this.sensed) { this.lk = this.lk || {}; this.lk.x = P.x; this.lk.z = P.z; } }
@@ -182,6 +201,29 @@ export class Zombie {
     this.yaw = c.up ? Math.PI / 2 : -Math.PI / 2; this.walkT = this.speed * 0.6;
     if (c.t >= 1) { this.climb = null; this.floor = c.up ? 1 : 0; this.p.y = this.floor ? FH : 0; this.p.x = c.up ? s.x1 + 0.9 : s.x0 - 0.9; }
   }
+  // ---------- climbing out of the ground ----------
+  beginEmerge() {
+    const g = this.g, big = this.tier === 'boss'; this.state = 'emerge'; this.emergeT = 0; this.emergeDur = big ? 4.4 : 2.7; this.emergeDepth = 2.4 * this.sc; this.p.y = -this.emergeDepth; this.floor = 0; this.puffT = 0; this.broke = false;
+    this.eyes.visible = false; this.syncTransform();
+    g.gore.emerge(this.p.x, this.p.z, big ? 2 : 1, false); g.audio.play('dig', { vol: big ? 1 : 0.85, pos: { x: this.p.x, y: 0.4, z: this.p.z }, rate: big ? 0.65 : rand(0.9, 1.15) });
+    if (big) g.shake(1.6, 0.05);
+  }
+  updateEmerge(dt) {
+    const g = this.g, big = this.tier === 'boss'; this.emergeT += dt; const k = clamp(this.emergeT / this.emergeDur, 0, 1);
+    // phase 1 (0 - 25%): the ground heaves and a hand pokes out. phase 2: the ground breaks, the body drags itself up. phase 3: stands.
+    const rise = smoothstep(0.22, 1, k), py = lerp(-this.emergeDepth, 0, rise); this.p.y = k >= 1 ? 0 : py;
+    this.puffT -= dt; if (this.puffT <= 0 && k < 0.95) { this.puffT = big ? 0.16 : 0.22; g.gore.emergeDust(this.p.x + rand(-0.35, 0.35), this.p.z + rand(-0.35, 0.35), big ? 1.6 : 1); }
+    if (!this.broke && k > 0.2) { this.broke = true; g.gore.emerge(this.p.x, this.p.z, big ? 2.4 : 1.4, true); g.audio.play('impact', { vol: 0.8, pos: { x: this.p.x, y: 0.2, z: this.p.z }, rate: 0.55 }); if (big) g.shake(1.2, 0.07); }
+    if (k > 0.45) this.eyes.visible = true;
+    this.walkT = 0; this.animate(dt);
+    // reaching pose, blended out as the zombie gets to its feet
+    const up = 1 - smoothstep(0.35, 0.95, k), wig = Math.sin(this.emergeT * 7) * 0.16;
+    this.arm[0].rotation.set(-2.9 * up + this.arm[0].rotation.x * (1 - up) + wig * up, 0, -0.25 * up + this.arm[0].rotation.z * (1 - up)); this.arm[1].rotation.set(-2.6 * up + this.arm[1].rotation.x * (1 - up) - wig * up, 0, 0.3 * up + this.arm[1].rotation.z * (1 - up));
+    this.torso.rotation.x = lerp(this.torso.rotation.x, 0.95, up * 0.9); this.torso.rotation.z += Math.sin(this.emergeT * 4) * 0.08 * up; this.head.rotation.x = lerp(this.head.rotation.x, -0.7, up * 0.8);
+    for (let i = 0; i < 2; i++) { this.thigh[i].rotation.x = lerp(this.thigh[i].rotation.x, i ? -0.9 : -0.4, up); this.shin[i].rotation.x = lerp(this.shin[i].rotation.x, i ? 1.2 : 0.6, up); }
+    if (k >= 1) { this.p.y = 0; this.state = 'chase'; this.lost = 0; this.lk = { x: g.player.x, z: g.player.z }; this.sensed = true; if (big) g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: 0.5 }); }
+    this.syncTransform();
+  }
   updateChase(dt) {
     const g = this.g, P = g.player; if (this.sensed) this.lost = 0; else this.lost += dt;
     const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z);
@@ -199,6 +241,7 @@ export class Zombie {
 
   updateDead(dt) {
     this.deadT += dt; const g = this.g;
+    if (this.sinkFlag) { this.p.y = Math.max(-2.6, this.p.y - 1.1 * dt); if (this.p.y <= -2.5) { this.state = 'gone'; this.group.visible = false; return; } }
     if (this.gibbed) { if (this.deadT > 0.4) { this.state = 'gone'; this.group.visible = false; } return; }
     this.fall = Math.min(1, this.fall + dt / 0.65); const k = this.fall, e = k * k; let a = (Math.PI / 2) * e; if (k >= 1) a = Math.PI / 2 + Math.sin(this.deadT * 18) * 0.03 * Math.exp(-(this.deadT - 0.65) * 5);
     this.model.rotation.x = this.fallDir * a; this.model.rotation.z = this.fallRoll * e; this.model.position.y = 0.16 * e;
@@ -227,7 +270,7 @@ export class Zombie {
 }
 
 export class ZombieManager {
-  constructor(game) { this.g = game; this.list = []; this.spawnT = 2; this.boss = false; for (let i = 0; i < game.quality.maxZombies; i++) this.list.push(new Zombie(game)); }
+  constructor(game) { this.g = game; this.list = []; this.spawnT = 2; this.boss = false; this.bossStarted = false; this.bossT = -1; for (let i = 0; i < game.quality.maxZombies; i++) this.list.push(new Zombie(game)); }
   get aliveCount() { let n = 0; for (const z of this.list) if (z.alive) n++; return n; }
   rayAll(ox, oy, oz, dx, dy, dz, maxT, out) {
     for (const z of this.list) { if (!z.alive) continue; const h = z.rayHit(ox, oy, oz, dx, dy, dz, maxT); if (h) out.push({ t: h.t, zombie: z, zone: h.zone }); }
@@ -239,17 +282,34 @@ export class ZombieManager {
     // simple separation
     for (let i = 0; i < this.list.length; i++) { const a = this.list[i]; if (!a.alive) continue; for (let j = i + 1; j < this.list.length; j++) { const b = this.list[j]; if (!b.alive || a.floor !== b.floor) continue; const dx = b.p.x - a.p.x, dz = b.p.z - a.p.z, d2 = dx * dx + dz * dz; if (d2 < 0.49 && d2 > 1e-6) { const d = Math.sqrt(d2), k = (0.7 - d) * 0.5 / d; a.p.x -= dx * k; a.p.z -= dz * k; b.p.x += dx * k; b.p.z += dz * k; } } }
   }
-  reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.spawnT = 2; }
+  reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.bossStarted = false; this.bossT = -1; this.spawnT = 2; }
   spawner(dt) {
     const g = this.g, lvl = g.level, maxAlive = Math.min(5 + lvl * 2, g.quality.maxAlive), alive = this.aliveCount;
-    if (lvl >= 5 && !this.boss) { if (this.spawn('boss')) this.boss = true; return; }
-    if (lvl < 5 && g.kills + alive >= g.killsNeeded) return; if (alive >= maxAlive) return;
+    // level 5: the boss only comes once every other zombie has been killed, announced by a message and a far-off roar
+    if (lvl >= 5 && this.bossStarted) {
+      if (!this.boss) { this.bossT -= dt; if (this.bossT <= 0) { if (this.spawn('boss')) this.boss = true; else this.bossT = 0.5; } }
+      return;
+    }
+    if (g.kills + alive >= g.killsNeeded) { if (lvl >= 5 && alive === 0) this.startBoss(); return; }
+    if (alive >= maxAlive) return;
     this.spawnT -= dt; if (this.spawnT > 0) return; this.spawnT = lerp(3.2, 1.3, clamp((lvl - 1) / 4, 0, 1)) * rand(0.8, 1.2);
     this.spawn(lvl >= 3 && Math.random() < 0.28 ? 'strong' : 'regular');
   }
+  startBoss() {
+    const g = this.g; this.bossStarted = true; this.bossT = 5.2;
+    g.hud.banner('The unforsaken is coming...', 5, '#9a0c0c', true); g.audio.play('roar', { vol: 0.85, jitter: false, rate: 0.95 }); g.shake(4, 0.03);
+  }
+  // pick a spot anywhere on the walkable map: not close to the player, and (unless it is far away) not in their line of sight
   spawn(tier) {
     const g = this.g, pts = g.world.spawn, P = g.player; if (!pts.length) return false; const z = this.list.find((q) => q.state === 'gone'); if (!z) return false;
-    let best = null, bs = -1; for (let t = 0; t < 8; t++) { const s = pick(pts); const d = Math.hypot(s.x - P.x, s.z - P.z); let sc = d; if (d < 24) sc *= 0.2; if (Math.hypot(s.x - P.x, s.z - P.z) < 60) { const ang = Math.atan2(s.x - P.x, s.z - P.z) - P.yaw; if (Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang))) < 1.2) sc *= 0.5; } if (sc > bs) { bs = sc; best = s; } }
-    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.alert(P.x, P.z); return true;
+    const minD = tier === 'boss' ? 26 : g.level >= 4 ? 12 : 15; let best = null, bs = -1;
+    for (let t = 0; t < 18; t++) {
+      const c = pick(pts), d = Math.hypot(c.x - P.x, c.z - P.z); if (d < minD) continue; let sc = Math.min(d, 55) * rand(0.6, 1);
+      if (d < 30 && g.world.los(P.x, P.eyeY, P.z, c.x, 1.0, c.z)) sc *= 0.15;          // right in front of the player is allowed only if it is far
+      if (tier === 'boss') sc = d;                                                       // boss: as far away as possible
+      if (sc > bs) { bs = sc; best = c; }
+    }
+    if (!best) best = pick(pts);
+    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.beginEmerge(); return true;
   }
 }

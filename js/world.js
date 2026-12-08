@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp, TAU } from './util.js';
-import { signCanvas, ctex } from './textures.js';
+import { signCanvas, ctex, ammoLabelCanvas, barrelLabelCanvas } from './textures.js';
 
 export const FH = 3.3;      // floor height
 export const HALF = 48;     // arena half-size
@@ -22,7 +22,7 @@ export function rayBox(ox, oy, oz, dx, dy, dz, b) {
   _hit.t = tmin < 0 ? 0 : tmin; _hit.t2 = tmax; _hit.nx = nx; _hit.ny = ny; _hit.nz = nz; return _hit;
 }
 
-const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', plaster: 'concrete', roof: 'concrete', sidewalk: 'concrete', wood: 'wood', crate: 'wood', metal: 'metal', rust: 'metal', carpaint: 'metal', barrelRed: 'metal', barrelGray: 'metal', rubber: 'concrete', bulb: 'metal', dark: 'metal' };
+const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', plaster: 'concrete', roof: 'concrete', sidewalk: 'concrete', wood: 'wood', crate: 'wood', metal: 'metal', rust: 'metal', carpaint: 'metal', barrelRed: 'metal', barrelGray: 'metal', rubber: 'concrete', bulb: 'metal', dark: 'metal', glass: 'glass', tail: 'metal', head: 'metal', carRed: 'metal', carBlue: 'metal', carWhite: 'metal', carGreen: 'metal', carGray: 'metal', carYellow: 'metal', carRust: 'metal', trim: 'metal' };
 
 class Nav {
   constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); }
@@ -91,6 +91,18 @@ export class World {
     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
     m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
+    // cars: metallic flaked paint in several colours, a rusted wreck, chrome-ish trim and lights
+    const paint = (t, c) => std(t, { r: 0.28, m: 0.6, c, bump: 0.5 });
+    m.carRed = paint(T.carPaint, 0x8a1a16); m.carBlue = paint(T.carPaint, 0x2b4a7c); m.carWhite = paint(T.carPaint, 0xc9c9c2); m.carGreen = paint(T.carPaint, 0x2c5a3c); m.carGray = paint(T.carPaint, 0x5c6066); m.carYellow = paint(T.carPaint, 0xb89a1e); m.carRust = paint(T.carRust, 0x9a7050);
+    m.trim = std(T.gunSteelLight, { r: 0.3, m: 0.9, c: 0xbababa });
+    m.tail = new THREE.MeshBasicMaterial({ color: 0x5a0a06 }); m.head = new THREE.MeshBasicMaterial({ color: 0xb5ad98 });
+    // windows are black; on the High preset they become real mirrors (environment baked by bakeMirror)
+    this.mirrorWindows = this.q.name === 'high';
+    m.glass = this.mirrorWindows ? new THREE.MeshStandardMaterial({ color: 0x0b0c0e, metalness: 1, roughness: 0.025, envMapIntensity: 1.35 }) : new THREE.MeshStandardMaterial({ color: 0x030304, metalness: 0.2, roughness: 0.12 });
+    // barrels
+    const lab = (hz) => { const t = ctex(barrelLabelCanvas(hz)); t.wrapS = THREE.RepeatWrapping; return t; };
+    m.barrelRed = new THREE.MeshStandardMaterial({ map: lab(true), roughness: 0.45, metalness: 0.55 }); m.barrelGray = new THREE.MeshStandardMaterial({ map: lab(false), roughness: 0.5, metalness: 0.6 });
+    m.barrelRing = std(null, { c: 0x2a1410, r: 0.5, m: 0.7 });
     return m;
   }
 
@@ -141,6 +153,12 @@ export class World {
     }
     out.sort((a, b) => a.t - b.t); return out;
   }
+  // distance to the nearest solid thing along a ray (no allocation; used by the flashlight every frame)
+  rayFirst(ox, oy, oz, dx, dy, dz, maxT) {
+    let best = maxT; const cs = this.colliders;
+    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead) continue; const h = rayBox(ox, oy, oz, dx, dy, dz, c); if (h && h.t < best && h.t2 > 0.02) best = h.t; }
+    return best;
+  }
   los(ax, ay, az, bx, by, bz) {
     const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders;
     for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < 0.3) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
@@ -152,7 +170,7 @@ export class World {
     const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, m = o.uv || 2;
     const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
     for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / m, uv.getY(i) * dims[f][1] / m); }
-    if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); (this.batches[mat] || (this.batches[mat] = [])).push(g);
+    if (o.rx) g.rotateX(o.rx); if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); (this.batches[mat] || (this.batches[mat] = [])).push(g);
     if (o.collide === false) return null;
     const ry = o.ry || 0, ex = Math.abs(Math.cos(ry)) * w / 2 + Math.abs(Math.sin(ry)) * d / 2, ez = Math.abs(Math.sin(ry)) * w / 2 + Math.abs(Math.cos(ry)) * d / 2;
     return this.addCollider({ x0: cx - ex, x1: cx + ex, y0: cy - h / 2, y1: cy + h / 2, z0: cz - ez, z1: cz + ez, surf: o.surf || SURF[mat] || 'concrete' });
@@ -240,10 +258,14 @@ export class World {
   crate(x, z, s, y = 0) { this.box('crate', x, y + s / 2, z, s, s, s, { uv: 1 }); }
   barrier(x, z, ry) { this.box('concrete', x, 0.4, z, 2.6, 0.8, 0.55, { uv: 1.5, ry }); }
   barrel(x, z, explosive, y = 0) {
-    const mat = explosive ? this.mats.barrelRed : this.mats.barrelGray;
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 14), mat); m.position.set(x, y + 0.45, z); m.castShadow = m.receiveShadow = true; this.group.add(m);
+    // every barrel is explosive now: one bullet and it goes up. (the red / grey colour is only a label)
+    explosive = true; const mat = (this.rng.chance(0.55) ? this.mats.barrelRed : this.mats.barrelGray);
+    const g = new THREE.Group(); g.position.set(x, y + 0.45, z); g.rotation.y = this.rng.range(0, TAU);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), mat), lid = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.03, 16), this.mats.barrelRing); lid.position.y = 0.455;
+    g.add(body, lid); for (const yy of [-0.28, 0.28]) { const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.315, 0.315, 0.035, 16), this.mats.barrelRing); ring.position.y = yy; g.add(ring); }
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } }); this.group.add(g);
     const c = this.addCollider({ x0: x - 0.3, x1: x + 0.3, y0: y, y1: y + 0.9, z0: z - 0.3, z1: z + 0.3, surf: 'metal' });
-    const b = { mesh: m, c, explosive, hp: 55, x, y: y + 0.45, z, fuse: -1 }; c.barrel = b; this.barrels.push(b);
+    const b = { mesh: g, c, explosive, hp: 1, x, y: y + 0.45, z, fuse: -1 }; c.barrel = b; this.barrels.push(b);
   }
 
   // wall along axis direction (dx,dz) in {(±1,0),(0,±1)} with holes [{a,b,y0,y1}]
@@ -326,25 +348,51 @@ export class World {
   }
 
   streetLamps() {
+    // poles stand on the sidewalk, just behind the kerb (kerbs are at |x| = 12.5 / 17.5 / 42.5), with the arm reaching out over the street
     const pts = [];
-    for (const z of [-36, -18, 0, 18, 36]) { pts.push([-13.5, z]); pts.push([13.5, z]); }
-    pts.push([-44, -44], [44, -44], [-44, 44], [44, 44]);
-    for (const [x, z] of pts) {
-      this.cyl('metal', x, 3.5, z, 0.09, 7); const dir = x > 0 ? -1 : 1;
+    for (const z of [-36, -18, 0, 18, 36]) { pts.push([-11.8, z, -1]); pts.push([11.8, z, 1]); }
+    pts.push([-41.7, -41.7, 1], [41.7, -41.7, -1], [-41.7, 41.7, 1], [41.7, 41.7, -1]);
+    for (const [x, z, dir] of pts) {
+      this.cyl('metal', x, 3.5, z, 0.09, 7); this.cyl('metal', x, 0.25, z, 0.17, 0.5, { collide: false });
       this.box('metal', x + dir * 0.7, 6.9, z, 1.5, 0.1, 0.1, { collide: false }); this.box('bulb', x + dir * 1.35, 6.8, z, 0.6, 0.12, 0.3, { collide: false });
       const k = this.rng.next(); this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
     }
   }
+  wheel(x, z, ry, lx, lz) {
+    const c = Math.cos(ry), sn = Math.sin(ry), px = x + lx * c + lz * sn, pz = z - lx * sn + lz * c;
+    const t = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 18); t.rotateZ(Math.PI / 2); t.rotateY(ry); t.translate(px, 0.34, pz); (this.batches.rubber || (this.batches.rubber = [])).push(t);
+    const r = new THREE.CylinderGeometry(0.21, 0.21, 0.29, 12); r.rotateZ(Math.PI / 2); r.rotateY(ry); r.translate(px, 0.34, pz); (this.batches.trim || (this.batches.trim = [])).push(r);
+  }
+  car(x, z, ry, paintName) {
+    (this.carList || (this.carList = [])).push({ x, z, ry });
+    const c = Math.cos(ry), sn = Math.sin(ry), L = (lx, lz) => [x + lx * c + lz * sn, z - lx * sn + lz * c];
+    const part = (mat, lx, ly, lz, w, h, d, o = {}) => { const [px, pz] = L(lx, lz); return this.box(mat, px, ly, pz, w, h, d, { ry, collide: false, uv: 2, ...o }); };
+    const P = paintName;
+    part(P, 0, 0.64, 0, 1.8, 0.76, 4.3, { collide: true });                    // main body
+    part(P, 0, 1.3, -0.3, 1.64, 0.6, 1.7, { collide: true });                  // cabin
+    part(P, 0, 1.09, 1.45, 1.76, 0.12, 1.4); part(P, 0, 1.1, -1.72, 1.76, 0.14, 0.82);   // hood, boot lid
+    // sloped windscreen + rear window over stepped fill so the roof line is not a plain box
+    for (const [lz, ly, d] of [[0.725, 1.1, 0.35], [0.65, 1.3, 0.2], [0.585, 1.5, 0.07]]) part(P, 0, ly, lz, 1.64, 0.2, d);
+    for (const [lz, ly, d] of [[-1.35, 1.1, 0.4], [-1.275, 1.3, 0.25], [-1.2, 1.5, 0.1]]) part(P, 0, ly, lz, 1.64, 0.2, d);
+    part('glass', 0, 1.3, 0.8, 1.5, 0.74, 0.045, { rx: -0.66 }); part('glass', 0, 1.3, -1.4, 1.5, 0.74, 0.045, { rx: 0.66 });
+    for (const sx of [-1, 1]) { part('glass', sx * 0.83, 1.33, -0.05, 0.03, 0.4, 0.62); part('glass', sx * 0.83, 1.33, -0.78, 0.03, 0.4, 0.55); part(P, sx * 0.97, 1.16, 0.45, 0.12, 0.1, 0.17); }   // side windows, mirrors
+    part('dark', 0, 0.42, 2.2, 1.86, 0.2, 0.22); part('dark', 0, 0.42, -2.2, 1.86, 0.2, 0.22); part('dark', 0, 0.75, 2.17, 1.0, 0.2, 0.04); part('dark', 0, 0.3, 0, 1.7, 0.1, 4.0);   // bumpers, grille, sill
+    part('sidewalk', 0, 0.66, -2.18, 0.5, 0.12, 0.02);                                                                                                                                   // number plate
+    for (const sx of [-1, 1]) {
+      part('head', sx * 0.62, 0.78, 2.17, 0.36, 0.15, 0.06); part('tail', sx * 0.62, 0.8, -2.16, 0.38, 0.14, 0.05);
+      const [hx, hz] = L(sx * 0.62, 2.32), [tx, tz] = L(sx * 0.62, -2.3);
+      this.lamp(hx, 0.8, hz, { color: 0xfff0c0, power: 0.22, range: 6, flicker: 'unstable', glow: 1.15 }); this.lamp(tx, 0.82, tz, { color: 0xff2210, power: 0.2, range: 5, flicker: 'unstable', glow: 0.8 });
+      for (const lz of [1.4, -1.4]) this.wheel(x, z, ry, sx * 0.9, lz);
+    }
+  }
   cars() {
-    const r = this.rng, n = 8 + this.level;
+    const r = this.rng, n = 8 + this.level, paints = ['carRed', 'carBlue', 'carWhite', 'carGreen', 'carGray', 'carYellow', 'carRust', 'carRust'];
     for (let i = 0; i < n; i++) {
       let x, z, alongX;
       if (r.chance(0.5)) { x = r.pick([-15, 15]) + r.range(-1.5, 1.5); z = r.range(-42, 42); alongX = false; } else { x = r.range(-42, 42); z = r.pick([-15, 15]) + r.range(-1.5, 1.5); alongX = true; }
       if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 9 || (Math.abs(x) < 14 && z < -22 && z > -40)) continue;
-      const paint = r.pick(['carpaint', 'rust', 'carpaint']), L = 4.3, W = 1.8, ry = alongX ? Math.PI / 2 : 0;
-      this.box(paint, x, 0.65, z, W, 0.8, L, { uv: 2, ry }); this.box(paint, x, 1.3, z, 1.65, 0.6, 2.2, { uv: 2, ry });
-      for (const zz of [-1.4, 1.4]) for (const xx of [-0.9, 0.9]) { const px = alongX ? x + zz : x + xx, pz = alongX ? z + xx : z + zz; this.cyl('rubber', px, 0.33, pz, 0.33, 0.25, { collide: false }); }
-      if (r.chance(0.25)) this.lamp(x, 0.7, z + (alongX ? 0 : 2.2), { color: 0xff2010, power: 0.5, range: 7, flicker: 'strobe', glow: 0.8 });
+      const base = alongX ? Math.PI / 2 : 0, ry = base + (r.chance(0.5) ? Math.PI : 0);   // half of them face the other way
+      this.car(x, z, ry, r.pick(paints));
     }
   }
   barrelsAndClutter() {
@@ -365,13 +413,28 @@ export class World {
   }
   pickup(x, y, z, type) {
     type = type || this.rng.pick(['pistol', 'ar', 'ar', 'grenade']);
-    const g = new THREE.Group(); const col = type === 'grenade' ? 0x2d3b22 : 0x4c5632;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 0.24), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.4 }));
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: type === 'ar' ? 0xffd040 : 0x40ff60 }));
-    g.add(body, strip); g.position.set(x, y + 0.2, z); g.castShadow = true; this.group.add(g);
+    const g = new THREE.Group(), std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.35, ...o }), box = (w, h, d, mat, px = 0, py = 0, pz = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(px, py, pz); g.add(m); return m; };
+    const brass = std({ color: 0xc89a3a, metalness: 0.9, roughness: 0.3 }), lead = std({ color: 0x8a6a4a, metalness: 0.7, roughness: 0.4 });
+    const labelTex = (a, b, col) => { const t = ctex(ammoLabelCanvas(a, b, col)); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 }); };
+    const lamp = { pistol: 0x5fd8ff, ar: 0xffc040, grenade: 0xff6a40 }[type];
+    if (type === 'pistol') {            // small olive box of 9mm with rounds standing on top
+      box(0.3, 0.14, 0.2, std({ color: 0x4d5a2b })); box(0.302, 0.05, 0.202, std({ color: 0x2b3318 }), 0, 0.045, 0); const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.1), labelTex('9MM', 'PISTOL', '#2f5a6a')); lb.position.set(0, -0.005, 0.1015); g.add(lb);
+      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.035, 8), brass); b.position.set(-0.1 + i * 0.04, 0.105, (i % 2) * 0.05 - 0.025); g.add(b); const t = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.0095, 0.014, 8), lead); t.position.set(b.position.x, 0.1295, b.position.z); g.add(t); }
+    } else if (type === 'ar') {         // long wooden crate, tan lid, belt of rifle rounds laid on top
+      box(0.5, 0.2, 0.26, std({ color: 0x5a4226, roughness: 0.85 })); box(0.505, 0.04, 0.265, std({ color: 0x35260f }), 0, 0.07, 0); box(0.04, 0.205, 0.265, std({ color: 0xd8b030 }), -0.17, 0, 0); box(0.04, 0.205, 0.265, std({ color: 0xd8b030 }), 0.17, 0, 0);
+      const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), labelTex('5.56', 'RIFLE', '#7a5a14')); lb.position.set(0, 0.0, 0.1325); g.add(lb);
+      for (let i = 0; i < 9; i++) {
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), brass); b.rotation.x = Math.PI / 2; b.position.set(-0.12 + (i % 3) * 0.12, 0.118, -0.06 + ((i / 3) | 0) * 0.06); g.add(b);
+        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0105, 0.018, 8), lead); t.rotation.x = Math.PI / 2; t.position.set(b.position.x, b.position.y, b.position.z + 0.034); g.add(t);
+      }
+    } else {                            // frag grenades in a small crate
+      box(0.34, 0.1, 0.22, std({ color: 0x2d3b22 })); const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), labelTex('FRAG', 'x2', '#6a2a14')); lb.position.set(0, 0, 0.1115); g.add(lb);
+      for (const sx of [-0.08, 0.08]) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), std({ color: 0x3a4a2a, roughness: 0.45, metalness: 0.5 })); b.scale.y = 1.15; b.position.set(sx, 0.125, 0); g.add(b); const top = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.04, 8), std({ color: 0x8a8a8a, metalness: 0.9 })); top.position.set(sx, 0.2, 0); g.add(top); const sp = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.07, 0.02), std({ color: 0x9a9a9a, metalness: 0.9 })); sp.position.set(sx + 0.03, 0.17, 0); g.add(sp); }
+    }
+    g.position.set(x, y + 0.2, z); g.rotation.y = this.rng.range(0, TAU); g.traverse((o) => { if (o.isMesh) o.castShadow = true; }); this.group.add(g);
     const amt = type === 'pistol' ? 24 : type === 'ar' ? 60 : 2;
-    this.pickups.push({ mesh: g, type, amount: amt, x, y: y + 0.2, z, alive: true, seed: Math.random() * 10 });
-    this.lamp(x, y + 0.4, z, { color: type === 'ar' ? 0xffd040 : 0x40ff60, power: 0.05, range: 3, glow: 0.7 });
+    const glow = this.lamp(x, y + 0.4, z, { color: lamp, power: 0.05, range: 3, glow: 0.7 });
+    this.pickups.push({ mesh: g, type, amount: amt, x, y: y + 0.2, z, alive: true, seed: Math.random() * 10, glow });
   }
 
   // ---------------- glow sprites (instanced additive quads for every lamp) ----------------
@@ -402,9 +465,13 @@ export class World {
       s.dBottom = nav.bfs(nav.b0, s.bi); s.dTop = nav.bfs(nav.b1, s.ti);
     }
   }
+  // every walkable cell on a 1 m grid that the player can actually reach: zombies may now crawl out of the ground anywhere on the map
   makeSpawns() {
-    const raw = [[-44, -20], [44, -20], [-44, 0], [44, 0], [-44, 22], [44, 22], [-22, 44], [22, 44], [0, 44], [-15, 44], [15, 44], [-15, 20], [15, -10], [-15, -10]];
-    for (const [x, z] of raw) { const i = this.nav.freeNear(this.nav.b0, x, z); if (i >= 0) this.spawn.push({ x: this.nav.center(i % NAV_N), z: this.nav.center((i / NAV_N) | 0) }); }
+    const nav = this.nav, si = nav.freeNear(nav.b0, this.playerStart.x, this.playerStart.z), reach = nav.bfs(nav.b0, si); this.spawn = [];
+    for (let j = 0; j < NAV_N; j += 2) for (let i = 0; i < NAV_N; i += 2) {
+      const x = nav.center(i), z = nav.center(j); if (Math.abs(x) > 45.5 || Math.abs(z) > 45.5) continue;
+      const idx = j * NAV_N + i; if (nav.b0[idx] || reach[idx] === 32767) continue; this.spawn.push({ x, z });
+    }
   }
   // which stairs is this point inside (for upper-floor logic)
   stairsAt(x, z) { for (const s of this.stairs) { const b = s.bounds; if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) return s; } return null; }
@@ -435,7 +502,17 @@ export class World {
     for (const k of this.pickups) if (k.alive) { k.mesh.position.y = k.y + Math.sin(t * 2 + k.seed) * 0.04; k.mesh.rotation.y += dt * 0.6; }
   }
 
+  // High preset: render the street once into a cube map so the black car windows act as real mirrors
+  bakeMirror(renderer, x = 0, z = 0) {
+    if (!this.mirrorWindows) return;
+    if (!this.mirrorRT) this.mirrorRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const cc = new THREE.CubeCamera(0.2, 160, this.mirrorRT); cc.position.set(x, 1.6, z); this.scene.add(cc);
+    try { cc.update(renderer, this.scene); this.mats.glass.envMap = this.mirrorRT.texture; this.mats.glass.needsUpdate = true; } catch (e) { console.warn('mirror bake failed', e); }
+    this.scene.remove(cc);
+  }
+
   dispose() {
+    if (this.mirrorRT) this.mirrorRT.dispose();
     this.scene.remove(this.group); this.lightPool.forEach((l) => this.scene.remove(l));
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   }

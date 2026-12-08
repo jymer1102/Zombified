@@ -36,6 +36,132 @@ function grunge(size, seed, lo, hi, freq, detail, stain, stainCol) {
   return { map: toTex(c), bump: bumpFrom(h, size) };
 }
 
+
+// ---------------- detailed generators: car paint, gun steel / polymer, zombie skin + clothing ----------------
+const ridge = (n) => 1 - Math.abs(n * 2 - 1);                         // 1 on the noise "crest" line, 0 away from it
+function scratches(c, seed, count, len, alpha, col = '255,255,255') {
+  const g = c.getContext('2d'), r = new Rng(seed * 313 + 7), s = c.width; g.lineCap = 'round';
+  for (let i = 0; i < count; i++) { const x = r.range(0, s), y = r.range(0, s), a = r.range(-0.5, 0.5) + (r.chance(0.5) ? 0 : Math.PI / 2), l = s * r.range(0.02, len); g.strokeStyle = `rgba(${col},${r.range(0.05, alpha)})`; g.lineWidth = r.range(0.4, 1.3); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
+}
+function stains(c, seed, count, col, maxR, alpha = 0.7) {
+  const g = c.getContext('2d'), r = new Rng(seed * 719 + 3), s = c.width;
+  for (let i = 0; i < count; i++) {
+    const x = r.range(0, s), y = r.range(0, s), R = s * r.range(0.02, maxR); g.fillStyle = `rgba(${col},${r.range(0.3, alpha)})`; g.beginPath();
+    for (let k = 0; k <= 14; k++) { const a = k / 14 * TAU, rr = R * r.range(0.6, 1.25); g[k ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.8); } g.fill();
+    if (r.chance(0.5)) g.fillRect(x - 1, y, 2, s * r.range(0.04, 0.2));   // a drip
+  }
+}
+// near-white metallic car paint with flakes, clear-coat swirl, dirt, chips and rust bleeding through (tinted by the material colour)
+function carPaintTex(size, seed, rusty) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const flake = tnoise(u, v, 110, seed), swirl = tfbm(u, v, 5, seed + 3, 4), dirt = smooth(0.42, 0.85, tfbm(u, v, 3, seed + 9, 4)), streak = smooth(0.6, 0.9, tnoise(u * 0.1, v, 40, seed + 12) * 0.8 + 0.2 * tnoise(u, v, 90, seed + 5));
+    const rust = smooth(rusty ? 0.45 : 0.68, rusty ? 0.7 : 0.9, tfbm(u, v, 7, seed + 21, 5));
+    let col = [0.82 + 0.1 * flake - 0.1 * swirl, 0.82 + 0.1 * flake - 0.1 * swirl, 0.84 + 0.1 * flake - 0.08 * swirl];
+    col = mix(col, [0.2, 0.17, 0.14], dirt * 0.55 + streak * 0.35); col = mix(col, [0.55, 0.22, 0.08], rust * (rusty ? 0.9 : 0.7));
+    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.25 * flake - 0.4 * rust * tnoise(u, v, 60, seed + 2);
+    return col;
+  });
+  scratches(c, seed, size / 3, 0.2, 0.35, '230,230,235'); scratches(c, seed + 1, size / 6, 0.12, 0.5, '25,20,18'); stains(c, seed, 8, '40,6,6', 0.07, 0.5);
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// blued gun steel: brushed along one axis, edge wear, oil sheen blotches
+function gunSteelTex(size, seed, light) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const brush = tnoise(u * 0.05, v, 160, seed) * 0.6 + tnoise(u * 0.08, v, 240, seed + 4) * 0.4, big = tfbm(u, v, 4, seed + 2, 4), wear = smooth(0.62, 0.9, tfbm(u, v, 9, seed + 7, 4));
+    const base = light ? [0.58, 0.6, 0.64] : [0.36, 0.38, 0.42]; let col = [base[0] + 0.1 * brush + 0.06 * big, base[1] + 0.1 * brush + 0.06 * big, base[2] + 0.11 * brush + 0.07 * big];
+    col = mix(col, [0.52, 0.53, 0.55], wear * 0.65); col = mix(col, [0.2, 0.1, 0.05], smooth(0.75, 0.95, tfbm(u, v, 5, seed + 19, 3)) * 0.35);
+    h[(v * size | 0) * size + (u * size | 0)] = 0.5 + 0.3 * brush - 0.2 * wear; return col;
+  });
+  scratches(c, seed, size / 2, 0.25, 0.28, '200,205,210'); return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// stippled black polymer with a faint dust of grey where it is handled
+function polymerTex(size, seed) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const dot = tnoise(u, v, 200, seed), dot2 = tnoise(u, v, 90, seed + 1), worn = smooth(0.55, 0.9, tfbm(u, v, 5, seed + 5, 4)); const k = 0.26 + 0.1 * dot + 0.05 * dot2 + 0.12 * worn;
+    h[(v * size | 0) * size + (u * size | 0)] = 0.3 + 0.7 * dot; return [k, k, k * 1.05];
+  });
+  scratches(c, seed, size / 5, 0.15, 0.2, '120,120,125'); return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// diamond checkering for pistol grips and the rifle hand-guard
+function checkerTex(size) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => { const n = 18, a = Math.abs(((u + v) * n) % 1 - 0.5), b = Math.abs(((u - v) * n + 1000) % 1 - 0.5), t = Math.min(a, b) * 2; h[(v * size | 0) * size + (u * size | 0)] = t; const k = 0.2 + 0.16 * t; return [k, k, k * 1.05]; });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// knife: satin blade with a bright cutting edge + blood tarnish, and a wrapped para-cord grip
+function bladeTex(size) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => { const edge = smooth(0.82, 1, v), spine = 1 - smooth(0.0, 0.1, v), brush = tnoise(u * 0.05, v, 180, 3); let col = [0.55 + 0.15 * brush + 0.25 * edge, 0.57 + 0.15 * brush + 0.25 * edge, 0.6 + 0.15 * brush + 0.25 * edge]; col = mix(col, [0.2, 0.2, 0.22], spine * 0.5); col = mix(col, [0.28, 0.04, 0.04], smooth(0.5, 0.8, tfbm(u, v, 5, 8, 3)) * 0.55); h[(v * size | 0) * size + (u * size | 0)] = 0.5 + 0.3 * brush; return col; });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+function cordTex(size) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => { const w = Math.abs(((v * 26) + Math.sin(u * 30) * 0.15) % 1 - 0.5) * 2, n = tnoise(u, v, 60, 4); h[(v * size | 0) * size + (u * size | 0)] = 1 - w; const k = (0.07 + 0.2 * (1 - w)) * (0.8 + 0.4 * n); return [k * 0.9, k * 1.1, k * 0.8]; });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt
+function zombieSkinTex(size, seed, tone) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const mott = tfbm(u, v, 5, seed, 5), fine = tnoise(u, v, 120, seed + 3), bruise = smooth(0.55, 0.85, tfbm(u, v, 3, seed + 11, 4)), vein = smooth(0.84, 0.97, ridge(tfbm(u, v, 7, seed + 17, 3))) * smooth(0.3, 0.6, tfbm(u, v, 2, seed + 4, 2));
+    const wn = tfbm(u, v, 4, seed + 31, 4), wound = smooth(0.7, 0.74, wn) * (1 - smooth(0.8, 0.86, wn)), rawc = smooth(0.8, 0.9, wn);
+    let col = mix(tone[0], tone[1], mott * 0.9 + fine * 0.15); col = mix(col, [0.3, 0.17, 0.3], bruise * 0.5); col = mix(col, [0.12, 0.1, 0.22], vein * 0.8);
+    col = mix(col, [0.12, 0.02, 0.03], wound); col = mix(col, [0.45, 0.04, 0.05], rawc * 0.9); col = mix(col, [0.17, 0.12, 0.08], smooth(0.6, 0.9, tfbm(u, v, 4, seed + 41, 4)) * 0.5);
+    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.2 * fine - 0.35 * wound - 0.15 * vein + 0.1 * rawc; return col;
+  });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// shirts: kind 0 = red flannel, 1 = filthy grey tee, 2 = hi-vis work shirt. All torn, blood-soaked, dirty at the hem.
+function shirtTex(size, seed, kind) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const weave = 0.9 + 0.1 * Math.sin(u * size * 1.2) * Math.sin(v * size * 1.2), grime = smooth(0.4, 0.85, tfbm(u, v, 4, seed, 4)), hem = smooth(0.55, 1, v) * 0.6; let col;
+    if (kind === 0) { const a = Math.sin(u * TAU * 5) * 0.5 + 0.5, b = Math.sin(v * TAU * 5) * 0.5 + 0.5, p = Math.max(a, b) > 0.8 ? 1 : 0; col = mix([0.38, 0.05, 0.05], [0.09, 0.07, 0.07], p * 0.8 + (a * b) * 0.3); }
+    else if (kind === 1) col = mix([0.3, 0.3, 0.28], [0.44, 0.43, 0.4], tfbm(u, v, 6, seed + 2, 3));
+    else { const band = Math.abs((v * 4) % 1 - 0.5) < 0.07 ? 1 : 0; col = band ? [0.75, 0.75, 0.68] : mix([0.55, 0.32, 0.05], [0.7, 0.45, 0.08], tfbm(u, v, 5, seed + 2, 3)); }
+    col = mix(col.map((x) => x * weave), [0.07, 0.05, 0.04], grime * 0.5 + hem);
+    const bl = smooth(0.6, 0.75, tfbm(u, v, 3, seed + 29, 4)); col = mix(col, [0.28, 0.02, 0.03], bl * 0.85);
+    const tear = smooth(0.8, 0.85, tfbm(u, v, 6, seed + 51, 4)); col = mix(col, [0.13, 0.1, 0.1], tear);
+    h[(v * size | 0) * size + (u * size | 0)] = 0.5 * weave - 0.4 * tear; return col;
+  });
+  stains(c, seed, 5, '70,5,6', 0.09, 0.65); return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+function jeansTex(size, seed, dark) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => {
+    const twill = 0.8 + 0.2 * Math.sin((u + v) * size * 1.6), fade = tfbm(u, v, 3, seed, 5), knee = smooth(0.35, 0.5, v) * (1 - smooth(0.5, 0.65, v)), grime = smooth(0.45, 0.9, tfbm(u, v, 4, seed + 7, 4));
+    const base = dark ? [0.07, 0.09, 0.16] : [0.14, 0.2, 0.34]; let col = mix(base, [0.32, 0.4, 0.52], fade * 0.5 + knee * 0.35); col = col.map((x) => x * twill);
+    col = mix(col, [0.1, 0.07, 0.05], grime * 0.55 + smooth(0.7, 1, v) * 0.5); const tear = smooth(0.8, 0.86, tfbm(u, v, 5, seed + 61, 4)); col = mix(col, [0.4, 0.28, 0.24], tear * 0.7);
+    h[(v * size | 0) * size + (u * size | 0)] = 0.5 * twill - 0.3 * tear; return col;
+  });
+  stains(c, seed, 6, '55,5,6', 0.08, 0.6); return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// a printed label for the ammo crates: big text on a coloured stencil box
+export function ammoLabelCanvas(text, sub, color) {
+  const [c, g] = canvas(256, 128); g.fillStyle = color; g.fillRect(0, 0, 256, 128); g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 6; g.strokeRect(5, 5, 246, 118);
+  g.fillStyle = '#f2ecd0'; g.font = 'bold 54px Impact, sans-serif'; g.textAlign = 'center'; g.fillText(text, 128, 64); g.font = 'bold 26px Impact, sans-serif'; g.fillText(sub, 128, 104);
+  for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`; g.fillRect(Math.random() * 256, Math.random() * 128, Math.random() * 6, Math.random() * 2); }
+  return c;
+}
+export function barrelLabelCanvas(hazard) {
+  const [c, g] = canvas(256, 256); g.fillStyle = hazard ? '#a8180c' : '#59606a'; g.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 28) { g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, y, 256, 4); }
+  g.fillStyle = '#f2c230'; g.beginPath(); g.moveTo(128, 70); g.lineTo(188, 170); g.lineTo(68, 170); g.closePath(); g.fill(); g.fillStyle = '#111'; g.font = 'bold 76px Impact, sans-serif'; g.textAlign = 'center'; g.fillText('!', 128, 156);
+  g.font = 'bold 30px Impact, sans-serif'; g.fillStyle = '#f2ecd0'; g.fillText(hazard ? 'EXPLOSIVE' : 'FLAMMABLE', 128, 214);
+  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(30,12,4,${Math.random() * 0.25})`; g.fillRect(Math.random() * 256, Math.random() * 256, Math.random() * 14, Math.random() * 3); }
+  return c;
+}
+export function crackCanvas(size = 256) {
+  const [c, g] = canvas(size), r = new Rng(404), m = size / 2;
+  const gr = g.createRadialGradient(m, m, 0, m, m, m); gr.addColorStop(0, 'rgba(8,5,3,0.96)'); gr.addColorStop(0.45, 'rgba(14,10,7,0.7)'); gr.addColorStop(1, 'rgba(14,10,7,0)'); g.fillStyle = gr; g.fillRect(0, 0, size, size);
+  g.lineCap = 'round'; for (let i = 0; i < 26; i++) { let a = r.range(0, TAU), x = m, y = m, w = r.range(2, 5); g.strokeStyle = 'rgba(2,1,1,0.9)'; for (let k = 0; k < 7; k++) { const l = size * r.range(0.04, 0.09); g.lineWidth = w; g.beginPath(); g.moveTo(x, y); x += Math.cos(a) * l; y += Math.sin(a) * l; g.lineTo(x, y); g.stroke(); a += r.range(-0.6, 0.6); w *= 0.8; } }
+  g.fillStyle = 'rgba(1,1,1,0.97)'; g.beginPath(); for (let k = 0; k <= 16; k++) { const a = k / 16 * TAU, rr = size * 0.1 * r.range(0.7, 1.2); g[k ? 'lineTo' : 'moveTo'](m + Math.cos(a) * rr, m + Math.sin(a) * rr); } g.fill();
+  return c;
+}
+
 export function buildTextures(size = 256) {
   const T = {};
   T.concrete = grunge(size, 1, [0.26, 0.26, 0.27], [0.5, 0.5, 0.5], 4, 0.35, 0.55, [0.07, 0.07, 0.065]);
@@ -73,6 +199,12 @@ export function buildTextures(size = 256) {
     T.wood = { map: toTex(make(5, [0.18, 0.1, 0.06], [0.42, 0.27, 0.15])), bump: bumpFrom(h, size) };
     T.crate = { map: toTex(make(15, [0.3, 0.2, 0.1], [0.55, 0.38, 0.2])), bump: T.wood.bump };
   }
+  // detailed sets (small, so they are cheap even on the low preset)
+  const sm = Math.min(size, 192), tiny = Math.min(size, 128);
+  T.carPaint = carPaintTex(size, 31, false); T.carRust = carPaintTex(size, 37, true);
+  T.gunSteel = gunSteelTex(tiny, 41, false); T.gunSteelLight = gunSteelTex(tiny, 43, true); T.polymer = polymerTex(tiny, 47); T.checker = checkerTex(tiny); T.blade = bladeTex(tiny); T.cord = cordTex(tiny);
+  T.zSkin = [zombieSkinTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieSkinTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieSkinTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
+  T.zShirt = [shirtTex(sm, 61, 0), shirtTex(sm, 63, 1), shirtTex(sm, 67, 2)]; T.zPants = [jeansTex(sm, 71, true), jeansTex(sm, 73, false)];
   return T;
 }
 
@@ -144,7 +276,7 @@ export function buildSprites() {
   for (let i = 0; i < 6; i++) S.blood.push(ctex(bloodSplatCanvas(256, i + 1)));
   S.pool = ctex(bloodSplatCanvas(256, 77));
   S.hole = ctex(bulletHoleCanvas(64)); S.scorch = ctex(scorchCanvas(128));
-  S.soft = ctex(softCanvas(64)); S.softWarm = ctex(softCanvas(64, '255,190,110')); S.puff = ctex(puffCanvas(128, 1)); S.star = ctex(starCanvas(128));
+  S.crack = ctex(crackCanvas(256)); S.soft = ctex(softCanvas(64)); S.softWarm = ctex(softCanvas(64, '255,190,110')); S.puff = ctex(puffCanvas(128, 1)); S.star = ctex(starCanvas(128));
   S.sky = ctex(skyCanvas()); S.sky.mapping = THREE.EquirectangularReflectionMapping;
   return S;
 }

@@ -8,6 +8,8 @@
 <meta name="theme-color" content="#0a0505">
 <link rel="icon" type="image/png" href="images/favicon/favicon.png">
 <link rel="apple-touch-icon" href="images/favicon/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Creepster&family=Special+Elite&display=swap">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
 { "imports": {
@@ -29,10 +31,12 @@
   <div id="topleft"><div id="level">LEVEL 1</div><div id="kills">KILLS 0 / 10</div></div>
   <div id="score">$ 0</div>
   <div id="bl"><div class="cap">HEALTH</div><div id="hp">100</div><div id="stambg"><div id="stam"></div></div></div>
+  <div id="rring"><i></i></div>
+  <div id="wbar"></div>
   <div id="br"><div id="wname">KNIFE</div><div id="ammo">--</div><div id="gren">GRENADES x2</div></div>
   <div id="prompt"></div>
   <div id="banner"></div>
-  <div id="tip">WASD move · Shift sprint · Ctrl crouch/prone/slide · LMB fire · RMB aim · T reload · R knife · Z pistol/rifle · Q grenade · F flashlight · E interact · [ ] brightness</div>
+  <div id="tip"></div>
 </div>
 
 <!-- Main menu -->
@@ -43,9 +47,7 @@
   <button id="btn-settings">SETTINGS</button>
   <a class="btn" id="btn-dl" href="downloads/Zombified-Unity-Project.zip" download>DOWNLOAD PC EDITION</a>
   <a class="dl" href="download.html">What is the PC edition? Ray tracing + setup guide</a>
-  <div class="controls">
-    <b>WASD</b> move &nbsp; <b>SHIFT</b> sprint &nbsp; <b>CTRL</b> (or <b>C</b>) crouch · hold = prone · while sprinting = slide &nbsp; <b>SPACE</b> jump<br>
-    <b>LMB</b> fire &nbsp; <b>RMB</b> aim &nbsp; <b>T</b> reload &nbsp; <b>R</b> knife &nbsp; <b>Z</b> pistol / rifle &nbsp; <b>Q</b> grenade &nbsp; <b>F</b> flashlight &nbsp; <b>E</b> interact
+  <div class="controls" id="controls">
   </div>
   <p class="note" id="quality-note"></p>
   <p class="note">Zombies hear gunshots and sprinting. Crouch in the dark to sneak. Shoot the red barrels.</p>
@@ -59,10 +61,13 @@
   <label>Brightness <input id="s-bright" type="range" min="0.5" max="2.5" step="0.05"></label>
   <label>Graphics <select id="s-quality"><option value="auto">Auto</option><option value="low">Low (school PCs)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
   <label class="row"><input id="s-fs" type="checkbox"> Fullscreen on play (lets Ctrl+W work)</label>
+  <h3>KEYBINDS</h3><p class="note">Click a box, then press a key or mouse button. <b>Backspace</b> clears it, <b>Esc</b> cancels. Every action has two slots.</p>
+  <div id="keybinds"></div><button id="btn-keyreset" class="small">RESET KEYBINDS</button>
   <button id="btn-back">BACK</button>
 </div>
 
 <div id="death" class="screen hidden"></div>
+<div id="clickplay" class="hidden">CLICK TO PLAY</div>
 <div id="loading"><div id="loadtext">Loading Zombified...</div><div id="loadbar"><i></i></div></div>
 <noscript><div class="screen"><h2>JavaScript is required to play Zombified.</h2></div></noscript>
 <script type="module" src="js/main.js"></script>

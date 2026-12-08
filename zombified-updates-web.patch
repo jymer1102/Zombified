@@ -1,0 +1,1313 @@
+From d93b905550bb50f293cf8ddbd81cd3575e3efcbe Mon Sep 17 00:00:00 2001
+From: x <a@b.c>
+Date: Tue, 8 Dec 2026 16:50:48 +0000
+Subject: [PATCH] Zombified updates (web edition)
+
+---
+ README.md      |   2 +-
+ css/style.css  |  31 +++++++++-
+ index.html     |  13 ++--
+ js/audio.js    |  20 ++++++
+ js/combat.js   |   4 +-
+ js/gore.js     |  16 ++++-
+ js/hud.js      |  28 ++++++++-
+ js/keys.js     |  60 ++++++++++++++++++
+ js/main.js     |  68 ++++++++++++++++-----
+ js/player.js   | 162 ++++++++++++++++++++++++++++++++++++-------------
+ js/textures.js | 134 +++++++++++++++++++++++++++++++++++++++-
+ js/world.js    | 123 ++++++++++++++++++++++++++++++-------
+ js/zombies.js  | 102 ++++++++++++++++++++++++-------
+ 13 files changed, 647 insertions(+), 116 deletions(-)
+ create mode 100644 js/keys.js
+
+diff --git a/README.md b/README.md
+index d3a0eed..c6b49dc 100644
+--- a/README.md
++++ b/README.md
+@@ -23,7 +23,7 @@ The **DOWNLOAD PC EDITION** button on the menu serves `downloads/Zombified-Unity
+ 4. Push to `main` (or run the workflow from the Actions tab).
+ 
+ ## Browser edition
+-Controls: WASD move - Shift sprint - Ctrl or C crouch (hold = prone, while sprinting = slide) - Space jump - LMB fire - RMB aim - T reload - R knife - Z pistol/rifle - 1/2/3 or wheel - Q grenade - F flashlight - E interact - `[` `]` brightness - Esc pause.
++Controls (all of them can be changed in Settings > Keybinds): WASD move - Shift sprint - Ctrl or C crouch (tap = crouch and stay, hold = prone and stay, press again = stand, while sprinting = slide) - Space jump - LMB fire - RMB aim - R reload - 1/2/3 (or wheel) knife/pistol/rifle - Q grenade - F flashlight - E interact - `[` `]` brightness - Esc pause.
+ URL options: `?q=low|medium|high`, `?level=1..5`.
+ Three.js loads from the jsDelivr CDN; if a school filter blocks it, vendor it (see "Vendoring Three.js" below).
+ 
+diff --git a/css/style.css b/css/style.css
+index 9829589..113dea4 100644
+--- a/css/style.css
++++ b/css/style.css
+@@ -1,6 +1,6 @@
+-:root { --red: #c01818; --bone: #e6e1d4; --dark: #0a0505; }
++:root { --horror: 'Creepster', 'Impact', 'Arial Black', sans-serif; --typed: 'Special Elite', 'Courier New', monospace; --red: #c01818; --bone: #e6e1d4; --dark: #0a0505; }
+ * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+-html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--bone); font-family: 'Impact', 'Arial Black', 'Segoe UI', sans-serif; }
++html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--bone); font-family: 'Creepster', 'Impact', 'Arial Black', 'Segoe UI', sans-serif; letter-spacing: 1px; }
+ #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: none; }
+ .hidden { display: none !important; }
+ #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 2px 6px #000; }
+@@ -49,3 +49,30 @@ input[type=range] { width: 220px; accent-color: #c01818; } select { font: inheri
+ #loadbar { width: 300px; height: 6px; background: #221; overflow: hidden; } #loadbar i { display: block; height: 100%; width: 40%; background: var(--red); animation: lb 1.1s infinite ease-in-out; } @keyframes lb { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+ 
+ a.dl { color: #ff8a70; font-size: 20px; letter-spacing: 3px; text-decoration: none; border-bottom: 1px solid #5a0f0f; padding: 4px 2px; } a.dl:hover { color: #fff; }
++
++/* ---- horror typography: Creepster for titles / banners / numbers, Special Elite (typewriter) for small text ---- */
++#hp, #ammo, #score, #level, h1, h2, h3, #banner, .popup, .dnum { font-family: var(--horror); }
++#kills, #gren, #wname, #prompt, #loadtext, button, a.btn, label, a.dl, .cap { font-family: var(--typed); }
++button, a.btn { font-size: 24px; } #prompt { font-size: 24px; } h1 { letter-spacing: 10px; text-shadow: 0 0 30px #600, 0 0 8px #a00, 0 6px 0 #000; }
++.controls, .note, #tip { font-family: var(--typed); } #hp { font-size: 96px; } #ammo { font-size: 84px; } #level { font-size: 52px; } #score { font-size: 52px; }
++h3 { font-size: 44px; margin: 14px 0 0; color: var(--red); letter-spacing: 3px; font-weight: normal; }
++#banner.long { font-size: min(7.5vw, 84px); letter-spacing: 3px; text-shadow: 0 0 22px #600, 0 3px 0 #000; }
++
++/* ---- weapon bar: one square per weapon, small number = the key that selects it ---- */
++#wbar { left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 10px; }
++.wslot { position: relative; width: 84px; height: 66px; background: rgba(8, 4, 4, 0.62); border: 2px solid rgba(120, 90, 80, 0.55); display: flex; align-items: center; justify-content: center; }
++.wslot canvas { width: 72px; height: 36px; opacity: 0.9; } .wslot i { position: absolute; left: 5px; top: 1px; font-style: normal; font-size: 18px; font-family: var(--typed); color: #e8d0a0; }
++.wslot em { position: absolute; right: 5px; bottom: 2px; font-style: normal; font-size: 13px; font-family: var(--typed); color: #cfc7b0; }
++.wslot.sel { border-color: #e03020; background: rgba(60, 8, 8, 0.7); box-shadow: 0 0 14px rgba(200, 30, 20, 0.55); } .wslot.sel canvas { opacity: 1; filter: drop-shadow(0 0 4px rgba(255, 80, 60, 0.7)); }
++.wslot.locked { opacity: 0.32; } .wslot.empty em { color: #e02020; }
++/* ---- reload status circle around the crosshair ---- */
++#rring { left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; opacity: 0; transition: opacity 0.12s; --p: 0;
++  background: conic-gradient(#f0d9a0 calc(var(--p) * 1turn), rgba(255, 255, 255, 0.14) 0); -webkit-mask: radial-gradient(circle, transparent 29px, #000 30px, #000 36px, transparent 37px); mask: radial-gradient(circle, transparent 29px, #000 30px, #000 36px, transparent 37px); }
++#rring.on { opacity: 0.95; } #rring i { display: none; }
++#clickplay { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%); z-index: 9; font-size: 56px; color: var(--red); font-family: var(--horror); text-shadow: 0 0 20px #600, 0 3px 0 #000; animation: flick 3s infinite; pointer-events: none; }
++/* ---- keybinds editor ---- */
++#settings { justify-content: flex-start; overflow-y: auto; } #settings > :first-child { margin-top: auto; } #settings > :last-child { margin-bottom: auto; }
++#keybinds { width: min(92vw, 640px); display: grid; grid-template-columns: 1fr 120px 120px; gap: 6px 8px; align-items: center; text-align: left; font-family: var(--typed); font-size: 16px; padding: 6px 0 4px; }
++#keybinds .h { color: #a33; letter-spacing: 2px; font-size: 13px; } #keybinds .h:not(:first-child) { text-align: center; }
++#keybinds button.kb { width: 100%; padding: 6px 0; font-size: 16px; letter-spacing: 1px; font-family: var(--typed); } #keybinds button.kb.listen { background: #5a0f0f; border-color: #ff3a2a; animation: flick 0.8s infinite; } #keybinds button.kb.empty { color: #666; }
++button.small { width: min(86vw, 280px); padding: 8px 0; font-size: 16px; }
+diff --git a/index.html b/index.html
+index b156549..5b5fae2 100644
+--- a/index.html
++++ b/index.html
+@@ -8,6 +8,8 @@
+ <meta name="theme-color" content="#0a0505">
+ <link rel="icon" type="image/png" href="images/favicon/favicon.png">
+ <link rel="apple-touch-icon" href="images/favicon/favicon.png">
++<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
++<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Creepster&family=Special+Elite&display=swap">
+ <link rel="stylesheet" href="css/style.css">
+ <script type="importmap">
+ { "imports": {
+@@ -29,10 +31,12 @@
+   <div id="topleft"><div id="level">LEVEL 1</div><div id="kills">KILLS 0 / 10</div></div>
+   <div id="score">$ 0</div>
+   <div id="bl"><div class="cap">HEALTH</div><div id="hp">100</div><div id="stambg"><div id="stam"></div></div></div>
++  <div id="rring"><i></i></div>
++  <div id="wbar"></div>
+   <div id="br"><div id="wname">KNIFE</div><div id="ammo">--</div><div id="gren">GRENADES x2</div></div>
+   <div id="prompt"></div>
+   <div id="banner"></div>
+-  <div id="tip">WASD move · Shift sprint · Ctrl crouch/prone/slide · LMB fire · RMB aim · T reload · R knife · Z pistol/rifle · Q grenade · F flashlight · E interact · [ ] brightness</div>
++  <div id="tip"></div>
+ </div>
+ 
+ <!-- Main menu -->
+@@ -43,9 +47,7 @@
+   <button id="btn-settings">SETTINGS</button>
+   <a class="btn" id="btn-dl" href="downloads/Zombified-Unity-Project.zip" download>DOWNLOAD PC EDITION</a>
+   <a class="dl" href="download.html">What is the PC edition? Ray tracing + setup guide</a>
+-  <div class="controls">
+-    <b>WASD</b> move &nbsp; <b>SHIFT</b> sprint &nbsp; <b>CTRL</b> (or <b>C</b>) crouch · hold = prone · while sprinting = slide &nbsp; <b>SPACE</b> jump<br>
+-    <b>LMB</b> fire &nbsp; <b>RMB</b> aim &nbsp; <b>T</b> reload &nbsp; <b>R</b> knife &nbsp; <b>Z</b> pistol / rifle &nbsp; <b>Q</b> grenade &nbsp; <b>F</b> flashlight &nbsp; <b>E</b> interact
++  <div class="controls" id="controls">
+   </div>
+   <p class="note" id="quality-note"></p>
+   <p class="note">Zombies hear gunshots and sprinting. Crouch in the dark to sneak. Shoot the red barrels.</p>
+@@ -59,10 +61,13 @@
+   <label>Brightness <input id="s-bright" type="range" min="0.5" max="2.5" step="0.05"></label>
+   <label>Graphics <select id="s-quality"><option value="auto">Auto</option><option value="low">Low (school PCs)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+   <label class="row"><input id="s-fs" type="checkbox"> Fullscreen on play (lets Ctrl+W work)</label>
++  <h3>KEYBINDS</h3><p class="note">Click a box, then press a key or mouse button. <b>Backspace</b> clears it, <b>Esc</b> cancels. Every action has two slots.</p>
++  <div id="keybinds"></div><button id="btn-keyreset" class="small">RESET KEYBINDS</button>
+   <button id="btn-back">BACK</button>
+ </div>
+ 
+ <div id="death" class="screen hidden"></div>
++<div id="clickplay" class="hidden">CLICK TO PLAY</div>
+ <div id="loading"><div id="loadtext">Loading Zombified...</div><div id="loadbar"><i></i></div></div>
+ <noscript><div class="screen"><h2>JavaScript is required to play Zombified.</h2></div></noscript>
+ <script type="module" src="js/main.js"></script>
+diff --git a/js/audio.js b/js/audio.js
+index eac2a97..5f0d2b1 100644
+--- a/js/audio.js
++++ b/js/audio.js
+@@ -100,6 +100,26 @@ export class GameAudio {
+     B.buy = this.tones(0.7, [[1568, 0, 1], [2349, 0, 0.5]], 0.18);
+     B.level = this.tones(2.4, [[261.6, 0, 1], [329.6, 0.18, 1], [392, 0.36, 1], [523.3, 0.54, 1]], 0.9);
+     B.over = this.mk(3, (d, sr, n) => { let ph = 0; const lp = new Biquad(sr).set(0, 400, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; ph += TAU * (90 * Math.exp(-t * 0.6) + 25) / sr; d[i] = (Math.sin(ph) + 0.5 * Math.sin(ph * 1.5) + lp.p(Math.random() * 2 - 1) * 0.3) * Math.exp(-t / 1.6); } });
++    // distant boss roar: a huge detuned growl, heavily low-passed with long echoes so it sounds far away
++    B.roar = this.mk(4.2, (d, sr, n) => {
++      const lp = new Biquad(sr).set(0, 520, 0.8), f1 = new Biquad(sr).set(2, 180, 5), f2 = new Biquad(sr).set(2, 420, 6); let ph = 0, ph2 = 0;
++      for (let i = 0; i < n; i++) {
++        const t = i / sr, env = Math.min(1, t / 0.5) * Math.exp(-Math.max(0, t - 1.4) / 1.1), f0 = 46 + 22 * Math.sin(Math.PI * Math.min(1, t / 2.2)) - 8 * (t / 4.2), trem = 0.65 + 0.35 * Math.sin(TAU * 17 * t + 2 * Math.sin(TAU * 3 * t));
++        ph += TAU * f0 / sr; ph2 += TAU * f0 * 1.51 / sr; const saw = ((ph / TAU) % 1) * 2 - 1, src = saw * 0.7 + Math.sign(Math.sin(ph2)) * 0.25 + (Math.random() * 2 - 1) * 0.35;
++        if (i % 64 === 0) { f1.set(2, 150 + 120 * Math.sin(t * 1.3), 5); f2.set(2, 380 + 200 * Math.sin(t * 0.9 + 1), 6); }
++        d[i] = (lp.p(src) * 0.8 + f1.p(src) * 0.7 + f2.p(src) * 0.4) * env * trem;
++      }
++      this.echo(d, sr, 0.33, 0.42, 4);
++    });
++    // zombie tearing out of the ground: rumble + crumbling dirt + roots snapping
++    B.dig = this.mk(2.6, (d, sr, n) => {
++      const lp = new Biquad(sr).set(0, 260, 0.8), hp = new Biquad(sr).set(1, 700, 0.7); let ph = 0;
++      for (let i = 0; i < n; i++) {
++        const t = i / sr, env = Math.min(1, t / 0.25) * Math.exp(-Math.max(0, t - 1.2) / 0.7); ph += TAU * (38 + 14 * Math.sin(t * 9)) / sr;
++        const crumble = Math.random() < 0.012 + 0.02 * env ? (Math.random() * 2 - 1) * 1.6 : 0;
++        d[i] = (lp.p(Math.random() * 2 - 1) * 1.4 + Math.sin(ph) * 0.8) * env + hp.p(crumble) * 0.9 * Math.exp(-Math.max(0, t - 0.4) / 1.4);
++      }
++    });
+     B.ambient = this.mk(12, (d, sr, n) => {
+       const lp = new Biquad(sr).set(0, 380, 0.7), lp2 = new Biquad(sr).set(0, 150, 0.7), ov = sr;
+       const g = new Float32Array(n + ov);
+diff --git a/js/combat.js b/js/combat.js
+index ed74462..f5d0093 100644
+--- a/js/combat.js
++++ b/js/combat.js
+@@ -53,7 +53,7 @@ export class Combat {
+           res.hit = true; if (killed) res.killed = true; if (h.zone === 'head') res.head = true; scale *= W.keep; pens--;
+           if (pens < 0) { end = { x: px, y: py, z: pz }; stop = true; break; } continue;
+         }
+-        const c = h.c; if (c.barrel) { this.barrelHit(c.barrel, W.damage * scale); }
++        const c = h.c; if (c.barrel) this.barrelHit(c.barrel);
+         const surf = c.surf, cosA = -(dx * h.nx + dy * h.ny + dz * h.nz), angle = Math.acos(clamp(cosA, -1, 1)) * 180 / Math.PI;
+         g.gore.impact({ x: px, y: py, z: pz }, { x: h.nx, y: h.ny, z: h.nz }, surf, { x: dx, y: dy, z: dz });
+         if (angle > 72 && Math.random() < (RICO[surf] || 0)) {
+@@ -74,7 +74,7 @@ export class Combat {
+     return res;
+   }
+ 
+-  barrelHit(b, dmg) { if (b.fuse >= 0 || b.c.dead) return; b.hp -= dmg; if (b.hp <= 0 && b.explosive) b.fuse = 0.05; else if (b.hp <= 0) { /* plain barrel just takes bullets */ } }
++  barrelHit(b) { if (b.fuse >= 0 || b.c.dead) return; b.fuse = 0.06; }   // any bullet sets a barrel off
+ 
+   // ----- grenades & explosions -----
+   throwGrenade(pos, vel) {
+diff --git a/js/gore.js b/js/gore.js
+index 93dbde8..4c79584 100644
+--- a/js/gore.js
++++ b/js/gore.js
+@@ -107,7 +107,7 @@ export class Gore {
+     this.scene = scene; this.world = world; this.S = S; this.q = q; this.audio = audio; this.budget = 10; this.hits = []; this.fountains = []; this.pools = []; this.gibList = [];
+     const dm = (tex, rough) => new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: rough, metalness: 0, color: 0xffffff });
+     this.blood = new DecalRing(scene, q.decals, S.blood.map((t) => dm(t, 0.12))); this.holes = new DecalRing(scene, 90, [dm(S.hole, 0.9)]);
+-    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [dm(S.pool, 0.08)]);
++    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [dm(S.pool, 0.08)]); this.cracks = new DecalRing(scene, 28, [dm(S.crack, 1)]);
+     const P = q.particles, splash = (x, y, z, nx, ny, nz) => this.splat({ x, y, z }, { x: nx, y: ny, z: nz }, rand(0.1, 0.32));
+     const mk = (o) => new Particles(scene, Object.assign({ world }, o));
+     this.drops = mk({ max: Math.floor(1800 * P), texture: S.soft, color: 0x6a0508, gravity: 11, stretch: 0.045, collide: true, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.3) splash(x, y, z, nx, ny, nz); } });
+@@ -119,7 +119,8 @@ export class Gore {
+     this.splinters = mk({ max: Math.floor(300 * P), texture: S.soft, color: 0x5a3a1a, gravity: 10, stretch: 0.04, collide: true, bounce: 0.3 });
+     this.flash = mk({ max: 40, texture: S.star, color: 0xffd9a0, additive: true, fadePow: 1.5, spin: 2 });
+     this.fire = mk({ max: Math.floor(200 * P), texture: S.puff, color: 0xff7a22, additive: true, alpha: 1.3, grow: 3, gravity: -2, drag: 1.5, fadePow: 1.1, spin: 1 });
+-    this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire];
++    this.rubble = mk({ max: Math.floor(320 * P), texture: S.soft, color: 0x5a554c, gravity: 12, stretch: 0.012, collide: true, bounce: 0.35, fadePow: 0.8 });
++    this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire, this.rubble];
+     // gib pool
+     this.gibGeo = new THREE.BoxGeometry(1, 1, 1); this.gibMat = new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.25 });
+     for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(this.gibGeo, this.gibMat); m.visible = false; m.castShadow = true; scene.add(m); this.gibList.push({ m, v: new THREE.Vector3(), w: new THREE.Vector3(), life: 0, bounced: 0 }); }
+@@ -179,6 +180,15 @@ export class Gore {
+     else { this.dust.burst(p.x, p.y, p.z, nn, 5, 0.4, 2, 35, 0.15, 0.35, 0.6, 1.2); this.sparks.burst(p.x, p.y, p.z, refl, 4, 2, 6, 40, 0.01, 0.02, 0.15, 0.4); this.splinters.burst(p.x, p.y, p.z, nn, 4, 1, 4, 55, 0.01, 0.02, 0.4, 0.8); this.bulletHole(p, n, 0.11); }
+     if (this.audio) this.audio.play(surf === 'metal' ? 'ricochet' : surf === 'wood' ? 'impactWood' : 'impact', { vol: surf === 'metal' ? 0.35 : 0.5, pos: p, minGap: 0.03 });
+   }
++  // a zombie tearing out of the ground: cracked earth decal, dirt cloud, flying rubble
++  emerge(x, z, k = 1, burst = false) {
++    const U = new THREE.Vector3(0, 1, 0), P = this.q.particles;
++    if (!burst) this.cracks.spawn({ x, y: 0, z }, { x: 0, y: 1, z: 0 }, 1.5 * k, 1.5 * k, 0, rand(0, TAU));
++    this.dust.burst(x, 0.05, z, U, Math.round((burst ? 18 : 8) * k * P), 1, burst ? 5 : 2.5, burst ? 75 : 55, 0.3, 0.8, 0.9, 1.9);
++    this.rubble.burst(x, 0.05, z, U, Math.round((burst ? 26 : 8) * k * P), 2, burst ? 8 : 4, burst ? 60 : 40, 0.035, 0.085, 0.9, 1.8);
++    if (burst) this.chunks.burst(x, 0.05, z, U, Math.round(5 * P), 1, 3, 50, 0.04, 0.08, 0.8, 1.4);
++  }
++  emergeDust(x, z, k = 1) { const U = new THREE.Vector3(0, 1, 0), P = this.q.particles; this.dust.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 0.5, 2, 50, 0.25, 0.6, 0.8, 1.5); this.rubble.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 1, 3.2, 45, 0.03, 0.06, 0.6, 1.2); }
+   exitHole(p, n, surf) { this.dust.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 4, 0.4, 1.6, 35, 0.15, 0.3, 0.6, 1.1); if (surf === 'wood') this.splinters.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 8, 2, 6, 40, 0.012, 0.03, 0.4, 0.9); this.bulletHole(p, n, 0.14); }
+ 
+   muzzle(p, dir, scale) {
+@@ -202,7 +212,7 @@ export class Gore {
+ 
+   reset(world) {
+     this.world = world; for (const p of this.all) { p.world = world; p.life.fill(0); }
+-    for (const r of [this.blood, this.holes, this.scorches, this.poolRing]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
++    for (const r of [this.blood, this.holes, this.scorches, this.poolRing, this.cracks]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
+     this.pools.length = 0; this.fountains.length = 0; this.gibList.forEach((g) => { g.life = 0; g.m.visible = false; }); this.flashLight.intensity = 0; this.flashT = 0;
+   }
+ 
+diff --git a/js/hud.js b/js/hud.js
+index 069d113..428bf1e 100644
+--- a/js/hud.js
++++ b/js/hud.js
+@@ -3,23 +3,45 @@ import * as THREE from 'three';
+ import { clamp, rand } from './util.js';
+ import { bloodSplatCanvas } from './textures.js';
+ 
++// tiny silhouettes for the weapon bar squares
++function weaponIcon(kind) {
++  const c = document.createElement('canvas'); c.width = 144; c.height = 72; const g = c.getContext('2d'); g.fillStyle = '#e6e1d4'; g.strokeStyle = '#e6e1d4'; g.lineWidth = 3; g.lineJoin = 'round';
++  const poly = (pts) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
++  if (kind === 'knife') { poly([[44, 26], [124, 32], [134, 40], [44, 44]]); g.fillRect(36, 20, 8, 30); g.fillRect(8, 26, 30, 18); g.beginPath(); g.arc(8, 35, 7, 0, 7); g.fill(); g.fillStyle = '#000'; for (let i = 0; i < 4; i++) g.fillRect(14 + i * 6, 26, 2, 18); }
++  else if (kind === 'pistol') { g.fillRect(24, 18, 90, 20); g.fillRect(100, 22, 22, 12); poly([[28, 38], [58, 38], [50, 68], [26, 68]]); g.fillStyle = '#000'; g.fillRect(34, 22, 40, 3); g.fillStyle = '#e6e1d4'; g.lineWidth = 4; g.beginPath(); g.moveTo(60, 38); g.lineTo(72, 38); g.quadraticCurveTo(80, 52, 60, 52); g.stroke(); g.fillRect(28, 12, 8, 6); g.fillRect(104, 12, 6, 6); }
++  else { poly([[4, 30], [38, 26], [38, 46], [8, 52]]); g.fillRect(38, 26, 52, 22); g.fillRect(88, 30, 40, 12); g.fillRect(126, 33, 14, 6); g.fillRect(46, 14, 34, 12); poly([[56, 48], [74, 48], [70, 72], [52, 72]]); g.fillRect(40, 46, 10, 22); g.fillStyle = '#000'; for (let i = 0; i < 5; i++) g.fillRect(94 + i * 7, 33, 3, 6); }
++  return c;
++}
++const SLOTS = [['knife', 'slot1'], ['pistol', 'slot2'], ['ar', 'slot3']];
++
+ export class Hud {
+   constructor() {
+     const $ = (id) => document.getElementById(id); this.$ = $;
+     this.e = { hp: $('hp'), ammo: $('ammo'), wname: $('wname'), gren: $('gren'), level: $('level'), kills: $('kills'), score: $('score'), stam: $('stam'), prompt: $('prompt'), banner: $('banner'), hm: $('hitmarker'), pop: $('popups'), nums: $('numbers'), blood: $('bloodv'), dark: $('darkv'), pulse: $('pulsev'), splats: $('splats'), cross: $('crosshair'), tip: $('tip') };
+     this.floaters = []; this.free = []; this.camera = null; this.v = new THREE.Vector3(); this.flash = 0; this.persist = 0; this.pulse = 0; this.lastSpread = -1; this.cache = {}; this.splatImgs = []; this.splatPool = [];
+     for (let i = 0; i < 4; i++) this.splatImgs.push(bloodSplatCanvas(256, 100 + i).toDataURL());
+-    this.bannerT = 0;
++    this.bannerT = 0; this.wbar = $('wbar'); this.rring = $('rring'); this.slots = {}; this.rp = -1;
++    for (const [name] of SLOTS) { const d = document.createElement('div'); d.className = 'wslot locked'; const n = document.createElement('i'), cv = weaponIcon(name), e = document.createElement('em'); d.append(n, cv, e); this.wbar.appendChild(d); this.slots[name] = { d, n, e }; }
++  }
++  // weapon bar: 3 squares (knife / pistol / rifle) with the key that selects each one; the selected one is highlighted
++  weaponBar(P, binds) {
++    for (const [name, act] of SLOTS) {
++      const sl = this.slots[name], owned = !!P.owned[name], sel = P.cur === name, key = 'k' + name + binds.label(act), cls = 'wslot' + (owned ? '' : ' locked') + (sel ? ' sel' : '') + (owned && name !== 'knife' && P.ammo[name].clip === 0 ? ' empty' : '');
++      if (this.cache['c' + name] !== cls) { this.cache['c' + name] = cls; sl.d.className = cls; } if (this.cache[key] === undefined) { this.cache[key] = 1; sl.n.textContent = binds.label(act); }
++      const t = name === 'knife' || !owned ? '' : P.ammo[name].clip + '/' + P.ammo[name].res; if (this.cache['t' + name] !== t) { this.cache['t' + name] = t; sl.e.textContent = t; }
++    }
+   }
++  // reload status circle around the crosshair (0 = hidden, otherwise 0..1 progress)
++  reloadRing(p) { const v = p > 0 ? Math.round(clamp(p, 0, 1) * 100) / 100 : -1; if (v === this.rp) return; this.rp = v; this.rring.classList.toggle('on', v >= 0); if (v >= 0) this.rring.style.setProperty('--p', v); }
+   set(k, v, prop = 'textContent') { if (this.cache[k] !== v) { this.cache[k] = v; this.e[k][prop] = v; } }
+   health(hp, max) { this.set('hp', String(Math.max(0, Math.round(hp)))); const p = hp / max; this.e.hp.style.color = p < 0.3 ? '#e02020' : ''; this.persist = p < 0.5 ? (0.55 * (1 - p / 0.5)) : 0; }
+   ammo(a, sub, empty) { this.set('ammo', a, 'innerHTML'); this.set('wname', sub); this.e.ammo.style.color = empty ? '#e02020' : ''; }
+   grenades(n) { this.set('gren', 'GRENADES  x' + n); }
+-  stats(level, kills, need, score) { this.set('level', 'LEVEL ' + level); this.set('kills', 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
++  stats(level, kills, need, score, boss) { this.set('level', 'LEVEL ' + level); this.set('kills', boss ? 'THE UNFORSAKEN' : 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
+   stamina(p) { const v = Math.round(clamp(p, 0, 1) * 100) / 100; if (this.cache.st !== v) { this.cache.st = v; this.e.stam.style.transform = `scaleX(${v})`; } }
+   spread(deg, ads, knife) { const px = Math.round(6 + deg * 22); if (px !== this.lastSpread) { this.lastSpread = px; this.e.cross.style.setProperty('--gap', px + 'px'); } this.e.cross.style.opacity = knife ? 0.5 : ads ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife); }
+   prompt(t) { this.e.prompt.textContent = t; this.e.prompt.style.display = t ? 'block' : 'none'; }
+-  banner(text, secs = 3, color = '#c01818') { const b = this.e.banner; b.textContent = text; b.style.color = color; b.classList.remove('show'); void b.offsetWidth; b.style.setProperty('--dur', secs + 's'); b.classList.add('show'); }
++  banner(text, secs = 3, color = '#c01818', long = false) { const b = this.e.banner; b.textContent = text; b.style.color = color; b.classList.toggle('long', !!long); b.classList.remove('show'); void b.offsetWidth; b.style.setProperty('--dur', secs + 's'); b.classList.add('show'); }
+   hitmarker(kill) { const h = this.e.hm; h.classList.remove('pop', 'kill'); void h.offsetWidth; h.classList.add('pop'); if (kill) h.classList.add('kill'); }
+   popup(text, color = '#fff') { const d = document.createElement('div'); d.className = 'popup'; d.textContent = text; d.style.color = color; this.e.pop.appendChild(d); setTimeout(() => d.remove(), 1400); while (this.e.pop.children.length > 4) this.e.pop.firstChild.remove(); }
+   hurt(strength = 1) { this.flash = Math.min(1, this.flash + strength); }
+diff --git a/js/keys.js b/js/keys.js
+new file mode 100644
+index 0000000..eaae014
+--- /dev/null
++++ b/js/keys.js
+@@ -0,0 +1,60 @@
++// Keybinds: every action has two slots (primary / secondary). Stored in localStorage through the save object (save.keys).
++// Codes are KeyboardEvent.code strings ('KeyW', 'Digit1', 'ShiftLeft') or 'Mouse0' / 'Mouse1' / 'Mouse2' / 'Mouse3' / 'Mouse4'.
++
++export const ACTIONS = [
++  { id: 'forward', label: 'Move forward', def: ['KeyW'] },
++  { id: 'back', label: 'Move backward', def: ['KeyS'] },
++  { id: 'left', label: 'Move left', def: ['KeyA'] },
++  { id: 'right', label: 'Move right', def: ['KeyD'] },
++  { id: 'sprint', label: 'Sprint', def: ['ShiftLeft'] },
++  { id: 'crouch', label: 'Crouch (tap) / Prone (hold) / Slide', def: ['ControlLeft', 'KeyC'] },
++  { id: 'jump', label: 'Jump', def: ['Space'] },
++  { id: 'fire', label: 'Fire / Stab', def: ['Mouse0'] },
++  { id: 'aim', label: 'Aim down sights', def: ['Mouse2'] },
++  { id: 'reload', label: 'Reload', def: ['KeyR'] },
++  { id: 'slot1', label: 'Weapon slot 1 (Knife)', def: ['Digit1'] },
++  { id: 'slot2', label: 'Weapon slot 2 (Pistol)', def: ['Digit2'] },
++  { id: 'slot3', label: 'Weapon slot 3 (Rifle)', def: ['Digit3'] },
++  { id: 'grenade', label: 'Throw grenade', def: ['KeyQ'] },
++  { id: 'flashlight', label: 'Flashlight', def: ['KeyF'] },
++  { id: 'interact', label: 'Interact / Pick up / Buy', def: ['KeyE'] },
++  { id: 'brightUp', label: 'Brightness up', def: ['BracketRight'] },
++  { id: 'brightDown', label: 'Brightness down', def: ['BracketLeft'] },
++];
++
++const NAMES = {
++  ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', Space: 'Space', Tab: 'Tab', CapsLock: 'Caps',
++  Enter: 'Enter', Backspace: 'Backspace', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', BracketLeft: '[', BracketRight: ']', Backquote: '`', Minus: '-', Equal: '=',
++  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Mouse0: 'LMB', Mouse1: 'MMB', Mouse2: 'RMB', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5',
++};
++export function codeLabel(code) {
++  if (!code) return '-'; if (NAMES[code]) return NAMES[code];
++  if (code.startsWith('Key')) return code.slice(3); if (code.startsWith('Digit')) return code.slice(5); if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
++  return code;
++}
++// keys that can never be bound (Escape is pause / cancel, the rest would break the browser or the game)
++export const RESERVED = new Set(['Escape', 'F5', 'F11', 'F12', 'MetaLeft', 'MetaRight', 'ContextMenu']);
++
++export class Binds {
++  constructor(saved) {
++    this.map = {}; for (const a of ACTIONS) this.map[a.id] = [a.def[0] || null, a.def[1] || null];
++    if (saved && typeof saved === 'object') for (const a of ACTIONS) { const s = saved[a.id]; if (Array.isArray(s)) this.map[a.id] = [typeof s[0] === 'string' ? s[0] : null, typeof s[1] === 'string' ? s[1] : null]; }
++    this.rebuild();
++  }
++  rebuild() { this.rev = {}; for (const a of ACTIONS) for (const c of this.map[a.id]) if (c) (this.rev[c] || (this.rev[c] = [])).push(a.id); }
++  actionsFor(code) { return this.rev[code] || []; }
++  codes(id) { return this.map[id].filter(Boolean); }
++  /** First bound key of an action as a readable label, e.g. 'R' or 'L-Ctrl'. */
++  label(id) { const c = this.codes(id); return c.length ? codeLabel(c[0]) : '-'; }
++  /** All bound labels joined with ' / '. */
++  labels(id) { const c = this.codes(id); return c.length ? c.map(codeLabel).join(' / ') : '-'; }
++  // assign a code to one slot; a code can only belong to one action, so any other action loses it
++  set(id, slot, code) {
++    if (code) for (const a of ACTIONS) { const m = this.map[a.id]; for (let i = 0; i < 2; i++) if (m[i] === code && !(a.id === id && i === slot)) m[i] = null; }
++    this.map[id][slot] = code || null; this.rebuild();
++  }
++  reset() { for (const a of ACTIONS) this.map[a.id] = [a.def[0] || null, a.def[1] || null]; this.rebuild(); }
++  toJSON() { return this.map; }
++  /** Every keyboard code in use (for navigator.keyboard.lock). */
++  keyboardCodes() { const out = new Set(); for (const a of ACTIONS) for (const c of this.map[a.id]) if (c && !c.startsWith('Mouse')) out.add(c); return [...out]; }
++}
+diff --git a/js/main.js b/js/main.js
+index 87c9134..35e4d7b 100644
+--- a/js/main.js
++++ b/js/main.js
+@@ -10,6 +10,7 @@ import { Player } from './player.js';
+ import { Hud } from './hud.js';
+ import { Post } from './post.js';
+ import { clamp, lerp, damp } from './util.js';
++import { ACTIONS, Binds, codeLabel, RESERVED } from './keys.js';
+ 
+ const QUOTA = [10, 15, 25, 30, 50];
+ const QUALITY = {
+@@ -37,7 +38,8 @@ class Game {
+     this.moon = new THREE.DirectionalLight(0x9db4ff, 1.4); this.moon.castShadow = this.quality.shadows; this.moon.shadow.mapSize.set(this.quality.shadowMap, this.quality.shadowMap);
+     const sc = this.moon.shadow.camera; sc.left = sc.bottom = -42; sc.right = sc.top = 42; sc.near = 1; sc.far = 140; this.moon.shadow.bias = -0.0005; this.moon.shadow.normalBias = 0.04; this.scene.add(this.moon, this.moon.target);
+     const sk = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t ? t.map : null, bumpMap: t ? t.bump : null, roughness: 0.8, ...o });
+-    this.zmats = { skin: sk(this.T.skin, { roughness: 0.55 }), cloth: sk(this.T.cloth), pants: sk(this.T.pants), rubber: new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.9 }) };
++    const shirts = this.T.zShirt.map((t) => sk(t, { bumpScale: 0.8 })), pants = this.T.zPants.map((t) => sk(t, { bumpScale: 0.8 }));
++    this.zmats = { skin: this.T.zSkin.map((t) => sk(t, { roughness: 0.5, bumpScale: 0.9 })), shirts, pants, cloth: shirts[0], pantsMat: pants[0], rubber: new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.9 }) };
+     this.audio = new GameAudio(); this.audio.setVolume(this.save.volume ?? 0.8); this.hud = new Hud(); this.hud.camera = this.camera;
+     this.time = 0; this.level = 1; this.score = 0; this.health = 100; this.kills = 0; this.killsNeeded = 10; this.over = false; this.paused = true; this.transition = false; this.state = 'menu';
+     this.regenT = 0; this.flowT = 0; this.flow0 = null; this.flow1 = null; this.carry = { owned: { knife: true, pistol: false, ar: false }, grenades: 2 };
+@@ -60,6 +62,7 @@ class Game {
+     if (!this.gore) this.gore = new Gore(this.scene, this.world, this.S, this.quality, this.audio); this.gore.reset(this.world);
+     const t = clamp((level - 1) / 4, 0, 1); this.scene.fog.density = lerp(0.012, 0.024, t); this.moon.intensity = lerp(1.5, 0.85, t);
+     for (const it of this.world.interiors) this.gore.splatAround({ x: it.x, y: 1, z: it.z }, 7, 6, 0.6, 1.6);
++    this.world.update(0.0001, 0, this.camera, { x: 0, y: 1, z: 0 }); this.world.bakeMirror(this.renderer, 0, 0);   // High: car windows become mirrors
+   }
+   async startMenu() {
+     await this.buildWorld(2); this.state = 'menu'; this.paused = true; this.player.vm.pistol.g.visible = false; $('loading').classList.add('hidden'); $('menu').classList.remove('hidden'); $('hud').classList.add('hidden');
+@@ -71,10 +74,11 @@ class Game {
+     const P = this.player; P.owned = { ...this.carry.owned }; if (level >= 2) P.owned.pistol = true; if (level >= 4) P.owned.ar = true; this.carry.owned = { ...P.owned };
+     P.grenades = Math.max(this.carry.grenades, 2); P.ammo.pistol.clip = 12; P.ammo.pistol.res = Math.max(P.ammo.pistol.res, 60); P.ammo.ar.clip = 30; P.ammo.ar.res = Math.max(P.ammo.ar.res, 180);
+     P.cur = P.owned.ar ? 'ar' : P.owned.pistol ? 'pistol' : 'knife'; P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, 0);
+-    this.flow0 = this.flow1 = null; this.flowT = 0; this.time = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden');
++    this.flow0 = this.flow1 = null; this.flowT = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden');
+     this.hud.banner('LEVEL ' + level, 3, '#c01818'); this.hud.health(this.health, 100); await frame(); this.lock();
++    this.starting = false; if (!this.player.locked && document.pointerLockElement !== this.canvas) setTimeout(() => { if (this.state === 'play' && !this.player.locked && !this.over && $('pause').classList.contains('hidden')) $('clickplay').classList.remove('hidden'); }, 400);
+   }
+-  lock() { this.canvas.requestPointerLock && this.canvas.requestPointerLock(); }
++  lock() { try { const r = this.canvas.requestPointerLock && this.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* needs a click */ } }
+   complete(final) {
+     if (this.transition || this.over) return; this.transition = true; this.audio.play('level', { vol: 0.9, jitter: false });
+     this.carry.owned = { ...this.player.owned }; this.carry.grenades = this.player.grenades; const hi = Math.max(this.save.best || 1, Math.min(this.level + 1, 5)); this.save.best = hi; store.set(this.save);
+@@ -91,8 +95,8 @@ class Game {
+   }
+   onKill(z, head) {
+     if (this.over || this.transition) return; this.kills++; this.addScore(100 + (head ? 50 : 0) + (z.tier === 'strong' ? 100 : 0) + (z.tier === 'boss' ? 1000 : 0));
+-    if ((z.tier === 'boss' && this.level >= 5) || this.kills >= this.killsNeeded && this.level < 5) this.complete(this.level >= 5);
+-    else if (this.level >= 5 && this.kills >= this.killsNeeded) this.complete(true);
++    if (z.tier === 'boss') this.complete(true);                                    // level 5 ends when the boss dies (he only arrives once everything else is dead)
++    else if (this.level < 5 && this.kills >= this.killsNeeded) this.complete(false);
+   }
+   toMenu() {
+     this.state = 'menu'; if (document.pointerLockElement) document.exitPointerLock(); this.player.dying = 0; this.over = false; this.transition = false; this.carry = { owned: { knife: true, pistol: false, ar: false }, grenades: 2 }; this.score = 0;
+@@ -107,7 +111,8 @@ class Game {
+   updateHud(dt) {
+     const P = this.player, W = WEAPONS[P.cur], h = this.hud;
+     if (P.cur === 'knife') h.ammo('--', 'KNIFE', false); else { const a = P.ammo[P.cur]; h.ammo(P.reloading > 0 ? 'RELOADING' : `${a.clip} <small>/ ${a.res}</small>`, W.name, a.clip === 0 && P.reloading <= 0); }
+-    h.grenades(P.grenades); h.stats(this.level, this.kills, this.killsNeeded, this.score); h.stamina(P.stamina / 100);
++    h.grenades(P.grenades); h.stats(this.level, this.kills, this.killsNeeded, this.score, this.zombies.bossStarted); h.stamina(P.stamina / 100);
++    h.weaponBar(P, P.binds); h.reloadRing(P.reloading > 0 ? 1 - P.reloading / Math.max(0.01, P.reloadTotal) : 0);
+     const sp = ((W.spread || 0) + P.bloom + (W.moveSpread || 0) * clamp(P.vel.length() / 7.2, 0, 1)) * (P.keys.aim ? 0.35 : 1); h.spread(sp, P.keys.aim && P.cur !== 'knife', P.cur === 'knife');
+     h.update(dt, this);
+   }
+@@ -145,19 +150,26 @@ async function boot() {
+   let game; try { await frame(); game = new Game(); } catch (e) { console.error(e); return fail('Could not start the game: ' + e.message); }
+   window.__game = game; const S = game.save, url = new URLSearchParams(location.search);
+ 
+-  // pointer lock handling
++  // pointer lock handling. While a game is starting (fullscreen switch + level build) a dropped lock is NOT a pause: we just take it again.
++  const showPause = () => { if (game.state === 'play' && !game.player.locked && !game.over && !game.transition && !game.starting) $('pause').classList.remove('hidden'); else $('pause').classList.add('hidden'); };
+   document.addEventListener('pointerlockchange', () => {
+-    game.player.locked = document.pointerLockElement === game.canvas;
+-    if (game.state === 'play' && !game.player.locked && !game.over && !game.transition) $('pause').classList.remove('hidden'); else $('pause').classList.add('hidden');
++    game.player.locked = document.pointerLockElement === game.canvas; if (game.player.locked) $('clickplay').classList.add('hidden');
++    if (game.state === 'play' && !game.player.locked && game.starting) { setTimeout(() => { if (game.starting) game.lock(); }, 60); return; }
++    showPause();
+   });
+-  document.addEventListener('pointerlockerror', () => { if (game.state === 'play') $('pause').classList.remove('hidden'); });
++  document.addEventListener('pointerlockerror', () => { if (game.state === 'play' && !game.starting) { /* wait for a click */ } });
++  document.addEventListener('fullscreenchange', () => { if (game.state === 'play' && !game.player.locked && game.starting) game.lock(); });
++  // fallback: if the browser refused the automatic lock, any click on the game takes it (no menu in between)
++  addEventListener('mousedown', () => { if (game.state === 'play' && !game.player.locked && !game.over && !game.transition && $('pause').classList.contains('hidden') && $('settings').classList.contains('hidden')) game.lock(); });
+ 
++  const lockKeyboard = () => { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock([...game.player.binds.keyboardCodes(), 'KeyW', 'ControlLeft', 'ControlRight', 'Tab']).catch(() => {}); };
+   const play = async (level) => {
+-    // fullscreen + pointer lock must be requested straight away inside the click (browsers expire the permission after a few seconds)
+-    try { if (!document.fullscreenElement && S.fullscreen !== false) document.documentElement.requestFullscreen().then(() => { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyT', 'KeyR', 'KeyF', 'KeyE', 'ControlLeft', 'ControlRight', 'Tab']).catch(() => {}); }).catch(() => {}); } catch { /* optional */ }
+-    game.lock();
++    // Everything that needs the click (fullscreen, then pointer lock) happens first, before any loading, so the game opens straight into play.
++    game.starting = true; $('clickplay').classList.add('hidden'); $('pause').classList.add('hidden');
++    try { if (!document.fullscreenElement && S.fullscreen !== false) { await document.documentElement.requestFullscreen(); lockKeyboard(); } } catch { /* optional */ }
++    game.lock(); setTimeout(() => { if (game.starting && !game.player.locked) game.lock(); }, 250);
+     await game.audio.init(); game.audio.resume(); game.audio.startAmbient();
+-    game.startLevel(level);
++    await game.startLevel(level);
+   };
+   addEventListener('beforeunload', (e) => { if (game.state === 'play' && !game.over) { e.preventDefault(); e.returnValue = ''; } });   // safety net for a stray Ctrl+W
+   $('btn-new').onclick = () => play(1);
+@@ -170,7 +182,33 @@ async function boot() {
+   const persist = () => { S.volume = +vol.value; S.sens = +sens.value; S.exposure = +bright.value; S.fullscreen = fs.checked; S.quality = qual.value; store.set(S); };
+   vol.oninput = () => { game.audio.setVolume(+vol.value); persist(); }; sens.oninput = () => { game.player.sens = +sens.value; persist(); }; bright.oninput = () => { game.renderer.toneMappingExposure = +bright.value; persist(); }; fs.onchange = persist;
+   qual.onchange = () => { persist(); location.reload(); };
+-  addEventListener('keydown', (e) => { if (game.state !== 'play') return; if (e.code === 'BracketRight' || e.code === 'BracketLeft') { game.renderer.toneMappingExposure = clamp(game.renderer.toneMappingExposure + (e.code === 'BracketRight' ? 0.1 : -0.1), 0.4, 3); bright.value = game.renderer.toneMappingExposure; persist(); game.hud.popup('BRIGHTNESS ' + game.renderer.toneMappingExposure.toFixed(1), '#cfd8ff'); } });
++  addEventListener('keydown', (e) => { if (game.state !== 'play' || !game.player.locked) return; const acts = game.player.binds.actionsFor(e.code); if (acts.includes('brightUp') || acts.includes('brightDown')) { game.renderer.toneMappingExposure = clamp(game.renderer.toneMappingExposure + (acts.includes('brightUp') ? 0.1 : -0.1), 0.4, 3); bright.value = game.renderer.toneMappingExposure; persist(); game.hud.popup('BRIGHTNESS ' + game.renderer.toneMappingExposure.toFixed(1), '#cfd8ff'); } });
++  // ---- keybinds editor ----
++  const binds = game.player.binds, kbEl = $('keybinds'); let listening = null;
++  const saveBinds = () => { S.keys = binds.toJSON(); store.set(S); renderHints(); lockKeyboard(); };
++  const renderHints = () => {
++    const L = (id) => `<b>${binds.labels(id)}</b>`;
++    $('controls').innerHTML = `${L('forward')}/${L('left')}/${L('back')}/${L('right')} move &nbsp; ${L('sprint')} sprint &nbsp; ${L('crouch')} crouch (tap) · prone (hold) · press again to stand · slide while sprinting &nbsp; ${L('jump')} jump<br>${L('fire')} fire &nbsp; ${L('aim')} aim &nbsp; ${L('reload')} reload &nbsp; ${L('slot1')} knife &nbsp; ${L('slot2')} pistol &nbsp; ${L('slot3')} rifle &nbsp; ${L('grenade')} grenade &nbsp; ${L('flashlight')} flashlight &nbsp; ${L('interact')} interact`;
++    $('tip').textContent = `${binds.label('forward')}${binds.label('left')}${binds.label('back')}${binds.label('right')} move · ${binds.label('sprint')} sprint · ${binds.label('crouch')} crouch/prone · ${binds.label('fire')} fire · ${binds.label('aim')} aim · ${binds.label('reload')} reload · ${binds.label('slot1')}-${binds.label('slot3')} weapons · ${binds.label('grenade')} grenade · ${binds.label('flashlight')} flashlight · ${binds.label('interact')} interact`;
++  };
++  const renderBinds = () => {
++    kbEl.innerHTML = '<span class="h">ACTION</span><span class="h">PRIMARY</span><span class="h">SECONDARY</span>';
++    for (const a of ACTIONS) {
++      const lab = document.createElement('span'); lab.textContent = a.label; kbEl.appendChild(lab);
++      for (let slot = 0; slot < 2; slot++) {
++        const b = document.createElement('button'), c = binds.map[a.id][slot]; b.className = 'kb' + (c ? '' : ' empty'); b.textContent = c ? codeLabel(c) : '—';
++        b.onclick = () => { stopListen(); listening = { id: a.id, slot, b }; b.classList.add('listen'); b.textContent = 'press a key...'; listening.t = performance.now(); };
++        kbEl.appendChild(b);
++      }
++    }
++  };
++  const stopListen = () => { if (listening) { listening = null; renderBinds(); } };
++  const assign = (code) => { if (!listening) return; if (code === 'Escape') return stopListen(); if (code === 'Backspace' || code === 'Delete') binds.set(listening.id, listening.slot, null); else if (!RESERVED.has(code)) binds.set(listening.id, listening.slot, code); else return; listening = null; saveBinds(); renderBinds(); };
++  addEventListener('keydown', (e) => { if (!listening) return; e.preventDefault(); e.stopPropagation(); assign(e.code); }, true);
++  addEventListener('mousedown', (e) => { if (!listening || performance.now() - listening.t < 150) return; e.preventDefault(); e.stopPropagation(); assign('Mouse' + e.button); }, true);
++  addEventListener('contextmenu', (e) => { if (listening) e.preventDefault(); });
++  $('btn-keyreset').onclick = () => { binds.reset(); listening = null; saveBinds(); renderBinds(); };
++  $('btn-back').addEventListener('click', stopListen); renderBinds(); renderHints();
+   $('quality-note').textContent = 'Graphics: ' + game.quality.name.toUpperCase() + (game.qualityChoice === 'auto' ? ' (auto-detected)' : '');
+   const dl = $('btn-dl'); if (dl) fetch(dl.getAttribute('href'), { method: 'HEAD' }).then((r) => { if (!r.ok) throw new Error('missing'); }).catch(() => { dl.href = 'https://github.com/jymer1102/Zombified/archive/refs/heads/main.zip'; dl.textContent = 'DOWNLOAD PC EDITION (repo zip)'; dl.removeAttribute('download'); });
+   await game.startMenu(); requestAnimationFrame((n) => { game.last = n; game.loop(n); });
+diff --git a/js/player.js b/js/player.js
+index 3a758a1..de818bd 100644
+--- a/js/player.js
++++ b/js/player.js
+@@ -1,8 +1,9 @@
+ // Player: input, movement (sprint/crouch/prone/slide/jump/stairs), weapons + first-person viewmodels, interaction.
+ import * as THREE from 'three';
+-import { clamp, lerp, damp, rand, DEG, TAU } from './util.js';
++import { clamp, lerp, damp, rand, smooth, DEG, TAU } from './util.js';
+ import { FH } from './world.js';
+ import { WEAPONS, randomCone } from './combat.js';
++import { Binds } from './keys.js';
+ 
+ const EYE = [1.62, 1.0, 0.45], HEIGHT = [1.8, 1.15, 0.6];
+ 
+@@ -10,14 +11,20 @@ export class Player {
+   constructor(game) {
+     this.g = game; const cam = game.camera;
+     this.x = 0; this.y = 0; this.z = -44; this.vy = 0; this.yaw = 0; this.pitch = 0; this.eyeY = 1.62; this.eye = 1.62; this.floor = 0; this.stairs = null; this.grounded = true;
++    this.binds = new Binds(game.save.keys); this.jumpQ = 0; this.standReq = false; this.ctrlConsumed = false; this.lampI = 300; this.lampDist = 20; this.lampT = 0; this.lampE = [3.8, 2.8];
+     this.stance = 0; this.sprinting = false; this.moving = false; this.sliding = 0; this.slideV = new THREE.Vector2(); this.vel = new THREE.Vector2(); this.stamina = 100; this.locked = false; this.ctrlT = 0; this.ctrlHeld = false;
+-    this.lampOn = true; this.light = 0.3; this.lightT = 0; this.sens = 2; this.keys = {}; this.mouseDown = false; this.recoilDebt = 0; this.lastShot = -9; this.bloom = 0; this.stepDist = 0; this.bobT = 0;
++    this.lampOn = true; this.light = 0.3; this.lightT = 0; this.sens = 2; this.keys = {}; this.recoilDebt = 0; this.lastShot = -9; this.bloom = 0; this.stepDist = 0; this.bobT = 0;
+     this.owned = { knife: true, pistol: false, ar: false }; this.ammo = { pistol: { clip: 12, res: 60 }, ar: { clip: 30, res: 180 } }; this.grenades = 2; this.cur = 'knife'; this.prev = 'pistol';
+-    this.nextFire = 0; this.reloading = 0; this.reloadTotal = 1; this.shakeT = 0; this.shakeA = 0; this.meleeQ = 0; this.muzzleWorld = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.pendingMelee = null;
++    this.nextFire = 0; this.nextGren = 0; this.reloading = 0; this.reloadTotal = 1; this.shakeT = 0; this.shakeA = 0; this.meleeQ = 0; this.muzzleWorld = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.pendingMelee = null;
+     this.kick = 0; this.aim = 0; this.raise = 0; this.reloadAnim = 0; this.swing = 1; this.swingDir = 1; this.swayX = 0; this.swayY = 0; this.interact = null; this.lastPrompt = '';
+     // viewmodel scene
+     this.vmScene = new THREE.Scene(); this.vmCam = new THREE.PerspectiveCamera(62, 1, 0.02, 10);
+-    this.vmScene.add(new THREE.HemisphereLight(0x8899bb, 0x221a14, 1.1)); const dl = new THREE.DirectionalLight(0xbfd0ff, 1.6); dl.position.set(0.4, 1, 0.6); this.vmScene.add(dl);
++    this.vmScene.add(new THREE.HemisphereLight(0x8899bb, 0x221a14, 1.1)); const dl = new THREE.DirectionalLight(0xbfd0ff, 1.6); dl.position.set(0.4, 1, 0.6); this.vmScene.add(dl);     try { // a tiny studio environment (dark dome + a few soft light panels) so the gun metal has something to reflect
++      const es = new THREE.Scene(), dome = new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ color: 0x1a2030, side: THREE.BackSide })); es.add(dome);
++      const panel = (w, h, x, y, z, c) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); es.add(m); };
++      panel(8, 5, 3, 7, 3, 0xb8c8ff); panel(5, 3, -6, 2, 4, 0x8a98c0); panel(6, 2, 0, -3, -6, 0x6a4a30); panel(3, 3, 5, 1, -5, 0x707890);
++      const pm = new THREE.PMREMGenerator(game.renderer); this.vmScene.environment = pm.fromScene(es, 0.03).texture; this.vmScene.environmentIntensity = 1.0; pm.dispose();
++    } catch (e) { console.warn('viewmodel env failed', e); }
+     this.vmLight = new THREE.PointLight(0xffb060, 0, 3, 1.5); this.vmScene.add(this.vmLight); this.vmLightT = 0;
+     this.vm = {}; this.buildViewmodels();
+     // flashlight
+@@ -31,43 +38,105 @@ export class Player {
+   }
+ 
+   // ---------------- input ----------------
+-  bind() {
++  held(id) { const c = this.binds.map[id]; return !!((c[0] && this.keys[c[0]]) || (c[1] && this.keys[c[1]])); }
++  // one place for every key / mouse button press, so all of it follows the keybinds menu
++  press(code) {
+     const g = this.g;
++    for (const a of this.binds.actionsFor(code)) switch (a) {
++      case 'slot1': this.equip('knife'); break; case 'slot2': this.equip('pistol'); break; case 'slot3': this.equip('ar'); break;
++      case 'reload': this.reload(); break; case 'grenade': this.throwGrenade(); break; case 'interact': this.doInteract(); break;
++      case 'flashlight': this.lampOn = !this.lampOn; g.audio.play('click', { vol: 0.5, jitter: false }); break;
++      case 'fire': this.clicked = true; break; case 'jump': this.jumpQ = 0.18; break;
++      case 'crouch': this.crouchPress(); break;
++    }
++  }
++  release(code) { for (const a of this.binds.actionsFor(code)) if (a === 'crouch' && !this.held('crouch')) { this.ctrlHeld = false; this.ctrlConsumed = false; } }
++  // Crouch key: tap = crouch and STAY crouched, hold a little longer = prone and stay, press again = stand. Sprinting + press = slide.
++  crouchPress() {
++    this.ctrlHeld = true; this.ctrlT = 0; this.ctrlConsumed = false;
++    if (this.sprinting && this.vel.length() > 5 && this.sliding <= 0 && this.stance === 0) { this.sliding = 0.85; this.slideV.copy(this.vel).setLength(8.5); this.ctrlConsumed = true; return; }
++    if (this.stance > 0) { this.standReq = true; this.ctrlConsumed = true; } else this.stance = 1;
++  }
++  bind() {
+     addEventListener('keydown', (e) => {
+-      if (!this.locked) return; if (e.code === 'Tab' || e.code.startsWith('Control') || e.code === 'Space') e.preventDefault(); if (e.repeat) return; this.keys[e.code] = true;
+-      switch (e.code) {
+-        case 'KeyR': this.equip('knife'); break; case 'KeyZ': this.equip(this.cur === 'pistol' ? 'ar' : 'pistol'); break;
+-        case 'Digit1': this.equip('knife'); break; case 'Digit2': this.equip('pistol'); break; case 'Digit3': this.equip('ar'); break;
+-        case 'KeyT': this.reload(); break; case 'KeyQ': this.throwGrenade(); break; case 'KeyF': this.lampOn = !this.lampOn; g.audio.play('click', { vol: 0.5, jitter: false }); break; case 'KeyE': this.doInteract(); break;
+-        case 'ControlLeft': case 'ControlRight': case 'KeyC': this.ctrlHeld = true; this.ctrlT = 0; if (this.sprinting && this.vel.length() > 5 && this.sliding <= 0) { this.sliding = 0.85; this.slideV.copy(this.vel).setLength(8.5); } break;
+-      }
++      if (!this.locked) return; if (e.code === 'Tab' || e.code.startsWith('Control') || e.code === 'Space') e.preventDefault(); if (e.repeat) return;
++      this.keys[e.code] = true; this.press(e.code);
+     });
+-    addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'KeyC') this.ctrlHeld = false; });
+-    addEventListener('mousedown', (e) => { if (!this.locked) return; if (e.button === 0) { this.mouseDown = true; this.clicked = true; } if (e.button === 2) this.keys.aim = true; });
+-    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseDown = false; if (e.button === 2) this.keys.aim = false; });
++    addEventListener('keyup', (e) => { this.keys[e.code] = false; this.release(e.code); });
++    addEventListener('mousedown', (e) => { if (!this.locked) return; const c = 'Mouse' + e.button; if (e.button > 0 || this.binds.actionsFor(c).length) e.preventDefault(); this.keys[c] = true; this.press(c); });
++    addEventListener('mouseup', (e) => { const c = 'Mouse' + e.button; this.keys[c] = false; this.release(c); });
+     addEventListener('contextmenu', (e) => { if (this.locked) e.preventDefault(); });
+     addEventListener('mousemove', (e) => { if (!this.locked) return; const s = 0.0011 * this.sens; this.yaw -= clamp(e.movementX, -120, 120) * s; this.pitch = clamp(this.pitch - clamp(e.movementY, -120, 120) * s, -1.48, 1.48); this.lookX = e.movementX; this.lookY = e.movementY; });
+     addEventListener('wheel', (e) => { if (!this.locked) return; this.cycle(e.deltaY > 0 ? 1 : -1); }, { passive: true });
+-    addEventListener('blur', () => { this.keys = {}; this.mouseDown = false; });
++    addEventListener('blur', () => { this.keys = {}; this.ctrlHeld = false; });
+   }
+ 
+   // ---------------- viewmodels ----------------
+   buildViewmodels() {
+-    const std = (c, m = 0.7, r = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: m, roughness: r });
+-    const metal = std(0x555a62, 0.9, 0.35), poly = std(0x0a0a0c, 0.1, 0.5), hand = std(0xc09a86, 0, 0.7), sleeve = std(0x2c3026, 0, 0.9), blade = std(0xcfd3d8, 1, 0.2), dot = new THREE.MeshBasicMaterial({ color: 0xff2010 });
+-    const part = (grp, w, h, d, x, y, z, mat, rx = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, -z); m.rotation.x = -rx; grp.add(m); return m; };
+-    const arms = (grp, two, rh, lh) => { part(grp, 0.05, 0.075, 0.075, rh[0], rh[1], rh[2], hand); part(grp, 0.065, 0.065, 0.36, rh[0] + 0.025, rh[1] - 0.06, rh[2] - 0.2, sleeve, 0.2); if (two) { part(grp, 0.055, 0.06, 0.09, lh[0], lh[1], lh[2], hand); part(grp, 0.065, 0.065, 0.4, lh[0] - 0.05, lh[1] - 0.07, lh[2] - 0.24, sleeve, 0.2); } };
++    const T = this.g.T;
++    const tex = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bump, bumpScale: o.bump ?? 0.7, color: o.c ?? 0xffffff, metalness: o.m ?? 0.6, roughness: o.r ?? 0.45 });
++    const std = (c, m = 0.1, r = 0.6) => new THREE.MeshStandardMaterial({ color: c, metalness: m, roughness: r });
++    const steel = tex(T.gunSteel, { m: 0.5, r: 0.42 }), steelLt = tex(T.gunSteelLight, { m: 0.55, r: 0.36 }), poly = tex(T.polymer, { m: 0.08, r: 0.55, bump: 1 }), grip = tex(T.checker, { m: 0.05, r: 0.7, bump: 1.4, c: 0xdddddd });
++    const blade = tex(T.blade, { m: 0.6, r: 0.25 }), cord = tex(T.cord, { m: 0, r: 0.9, bump: 1.4, c: 0xffffff }), black = std(0x15161a, 0.2, 0.5), glove = tex(T.polymer, { m: 0, r: 0.8, c: 0xaaaab2 }), sleeve = std(0x4a5440, 0, 0.92), cuff = std(0x2a2e22, 0, 0.9);
++    const brass = std(0xc89a3a, 0.9, 0.3), dot = new THREE.MeshBasicMaterial({ color: 0xff2010 }), white = new THREE.MeshBasicMaterial({ color: 0xeeeedd });
++    const lens = new THREE.MeshStandardMaterial({ color: 0x5a86ff, transparent: true, opacity: 0.1, metalness: 0.2, roughness: 0.05 });
++    // box part; z is "forward" (negated for three.js), UVs are scaled to the box so the texture density is the same on every part
++    const part = (grp, w, h, d, x, y, z, mat, rx = 0) => {
++      const geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
++      for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * Math.max(0.15, dims[f][0] / 0.1), uv.getY(i) * Math.max(0.15, dims[f][1] / 0.1)); }
++      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, -z); m.rotation.x = -rx; grp.add(m); return m;
++    };
++    const arms = (grp, two, rh, lh) => {
++      const hand = (h) => { part(grp, 0.05, 0.075, 0.075, h[0], h[1], h[2], glove); part(grp, 0.052, 0.02, 0.05, h[0], h[1] + 0.045, h[2] - 0.004, steel);   // palm + knuckle plate
++        for (let i = 0; i < 4; i++) part(grp, 0.011, 0.012, 0.05, h[0] - 0.02 + i * 0.0135, h[1] - 0.012, h[2] + 0.052, glove, 0.1); };   // fingers
++      hand(rh); part(grp, 0.065, 0.065, 0.36, rh[0] + 0.025, rh[1] - 0.06, rh[2] - 0.2, sleeve, 0.2); part(grp, 0.07, 0.07, 0.03, rh[0] + 0.018, rh[1] - 0.045, rh[2] - 0.065, cuff, 0.2);
++      if (two) { hand(lh); part(grp, 0.065, 0.065, 0.4, lh[0] - 0.05, lh[1] - 0.07, lh[2] - 0.24, sleeve, 0.2); part(grp, 0.07, 0.07, 0.03, lh[0] - 0.04, lh[1] - 0.05, lh[2] - 0.08, cuff, 0.2); }
++    };
+     const mk = (name, hip, ads, hipRot, aim) => { const g = new THREE.Group(); g.visible = false; this.vmScene.add(g); this.vm[name] = { g, hip: new THREE.Vector3(...hip), ads: new THREE.Vector3(...ads), rot: new THREE.Vector3(...hipRot), canAim: aim }; return g; };
+-    { const g = mk('pistol', [0.17, -0.17, -0.34], [0, -0.078, -0.27], [0, 0, 0], true);
+-      part(g, 0.034, 0.038, 0.18, 0, 0.045, 0.085, metal); part(g, 0.032, 0.026, 0.15, 0, 0.012, 0.07, poly); part(g, 0.03, 0.09, 0.042, 0, -0.035, 0.012, poly, 0.2); part(g, 0.01, 0.008, 0.045, 0, -0.004, 0.062, poly);
+-      part(g, 0.016, 0.008, 0.008, 0, 0.067, 0.012, poly); part(g, 0.004, 0.01, 0.006, 0, 0.067, 0.165, poly); arms(g, true, [0.003, -0.04, 0.012], [-0.012, -0.075, 0.02]);
+-      const mz = new THREE.Object3D(); mz.position.set(0, 0.045, -0.2); g.add(mz); this.vm.pistol.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0.018, 0.058, -0.07); g.add(ej); this.vm.pistol.eject = ej; }
+-    { const g = mk('ar', [0.16, -0.2, -0.28], [0, -0.064, -0.2], [0, 0, 0], true);
+-      part(g, 0.048, 0.068, 0.32, 0, 0, 0.15, metal); part(g, 0.052, 0.058, 0.26, 0, -0.004, 0.44, poly); const bar = part(g, 0.02, 0.02, 0.32, 0, 0.004, 0.72, metal); part(g, 0.03, 0.03, 0.05, 0, 0.004, 0.88, poly); part(g, 0.04, 0.09, 0.22, 0, -0.02, -0.14, poly);
+-      part(g, 0.032, 0.16, 0.058, 0, -0.105, 0.19, metal, -0.2); part(g, 0.032, 0.09, 0.04, 0, -0.08, 0.055, poly, 0.3); part(g, 0.02, 0.012, 0.34, 0, 0.04, 0.2, metal); part(g, 0.032, 0.03, 0.055, 0, 0.062, 0.1, poly); part(g, 0.005, 0.005, 0.003, 0, 0.064, 0.073, dot); part(g, 0.006, 0.03, 0.008, 0, 0.03, 0.58, metal);
+-      arms(g, true, [0.004, -0.085, 0.05], [-0.004, -0.045, 0.43]); const mz = new THREE.Object3D(); mz.position.set(0, 0.004, -0.91); g.add(mz); this.vm.ar.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0.028, 0.022, -0.2); g.add(ej); this.vm.ar.eject = ej; }
+-    { const g = mk('knife', [0.2, -0.2, -0.36], [0.2, -0.2, -0.36], [-0.44, -0.2, 0.17], false);
+-      part(g, 0.028, 0.03, 0.115, 0, 0, 0, poly); part(g, 0.012, 0.055, 0.012, 0, 0, 0.065, metal); part(g, 0.007, 0.036, 0.18, 0, 0, 0.16, blade); part(g, 0.006, 0.02, 0.04, 0, 0.006, 0.265, blade); arms(g, false, [0, -0.005, -0.01], null); }
++
++    { // ---- PISTOL: slide with serrations, ejection port, rails, checkered grip, 3-dot sights ----
++      const g = mk('pistol', [0.17, -0.17, -0.34], [0, -0.078, -0.27], [0, 0, 0], true);
++      part(g, 0.034, 0.038, 0.18, 0, 0.045, 0.085, steel); part(g, 0.028, 0.006, 0.17, 0, 0.0655, 0.085, steelLt);                     // slide + flat top strip
++      part(g, 0.032, 0.026, 0.15, 0, 0.012, 0.07, poly); part(g, 0.03, 0.09, 0.042, 0, -0.035, 0.012, poly, 0.2);                       // frame + grip
++      for (let i = 0; i < 5; i++) for (const sx of [-1, 1]) part(g, 0.0012, 0.026, 0.0035, sx * 0.01715, 0.047, 0.014 + i * 0.0085, black);    // rear serrations
++      for (let i = 0; i < 3; i++) for (const sx of [-1, 1]) part(g, 0.0012, 0.02, 0.0035, sx * 0.01715, 0.047, 0.15 + i * 0.0085, black);      // front serrations
++      part(g, 0.0014, 0.016, 0.04, 0.0172, 0.054, 0.085, black); part(g, 0.0016, 0.006, 0.014, 0.0173, 0.052, 0.12, brass);             // ejection port + chambered round
++      part(g, 0.02, 0.02, 0.022, 0, 0.0405, 0.19, steelLt);                                                                             // barrel tip
++      for (const sx of [-1, 1]) part(g, 0.0022, 0.07, 0.034, sx * 0.0159, -0.035, 0.012, grip, 0.2);                                   // grip checkering
++      part(g, 0.028, 0.012, 0.044, 0, -0.082, 0.0, steel, 0.2); part(g, 0.01, 0.008, 0.045, 0, -0.004, 0.062, poly); part(g, 0.003, 0.018, 0.006, 0, -0.016, 0.054, steelLt, -0.3);  // mag base, trigger guard, trigger
++      for (let i = 0; i < 3; i++) part(g, 0.02, 0.003, 0.006, 0, -0.0035, 0.1 + i * 0.012, steel);                                      // under-rail
++      part(g, 0.004, 0.01, 0.008, -0.007, 0.0705, 0.012, poly); part(g, 0.004, 0.01, 0.008, 0.007, 0.0705, 0.012, poly); part(g, 0.0018, 0.0018, 0.0018, -0.007, 0.0715, 0.0085, white); part(g, 0.0018, 0.0018, 0.0018, 0.007, 0.0715, 0.0085, white);  // rear sight + dots
++      part(g, 0.004, 0.011, 0.007, 0, 0.0715, 0.168, poly); part(g, 0.0018, 0.0018, 0.0018, 0, 0.0735, 0.1645, white);                  // front sight + dot
++      arms(g, true, [0.003, -0.04, 0.012], [-0.012, -0.075, 0.02]);
++      const mz = new THREE.Object3D(); mz.position.set(0, 0.045, -0.2); g.add(mz); this.vm.pistol.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0.018, 0.058, -0.07); g.add(ej); this.vm.pistol.eject = ej;
++    }
++    { // ---- ASSAULT RIFLE: ribbed rails, vented hand-guard, reflex sight (clear window), gas block, flash hider, stock + butt pad ----
++      const g = mk('ar', [0.16, -0.2, -0.28], [0, -0.064, -0.2], [0, 0, 0], true);
++      part(g, 0.048, 0.068, 0.32, 0, 0, 0.15, steel); part(g, 0.052, 0.058, 0.26, 0, -0.004, 0.44, poly); part(g, 0.02, 0.02, 0.32, 0, 0.004, 0.72, steelLt); part(g, 0.03, 0.03, 0.05, 0, 0.004, 0.88, steel);
++      part(g, 0.04, 0.09, 0.22, 0, -0.02, -0.14, poly); part(g, 0.044, 0.1, 0.022, 0, -0.02, -0.262, black); part(g, 0.026, 0.026, 0.12, 0, 0.012, -0.03, steel);   // stock, butt pad, buffer tube
++      part(g, 0.032, 0.16, 0.058, 0, -0.105, 0.19, poly, -0.2); part(g, 0.034, 0.012, 0.062, 0, -0.188, 0.2, steel, -0.2); part(g, 0.04, 0.03, 0.07, 0, -0.04, 0.19, steel);       // magazine + floor plate + magwell
++      for (let i = 0; i < 4; i++) part(g, 0.034, 0.003, 0.05, 0, -0.07 - i * 0.03, 0.19 - i * 0.012, steel, -0.2);                                                                 // mag ribs
++      part(g, 0.032, 0.09, 0.04, 0, -0.08, 0.055, grip, 0.3); part(g, 0.004, 0.012, 0.07, 0, -0.045, 0.11, steel); part(g, 0.003, 0.02, 0.006, 0, -0.03, 0.09, steelLt, -0.3);       // grip, trigger guard, trigger
++      part(g, 0.02, 0.006, 0.34, 0, 0.049, 0.2, steelLt); for (let i = 0; i < 11; i++) part(g, 0.022, 0.005, 0.009, 0, 0.0535, 0.045 + i * 0.03, steel);                           // top rail with ribs
++      for (let i = 0; i < 8; i++) part(g, 0.018, 0.005, 0.008, 0, 0.0325, 0.33 + i * 0.03, steel);                                                                                 // hand-guard rail
++      for (let i = 0; i < 6; i++) for (const sx of [-1, 1]) part(g, 0.0022, 0.028, 0.02, sx * 0.0262, -0.002, 0.34 + i * 0.038, black);                                              // hand-guard vents
++      part(g, 0.03, 0.012, 0.04, 0, 0.04, 0.0, steel); part(g, 0.0022, 0.02, 0.05, 0.0245, 0.015, 0.15, steelLt); part(g, 0.01, 0.014, 0.02, 0.03, 0.0, 0.08, steel);               // charging handle, ejection-port cover, forward assist
++      part(g, 0.028, 0.028, 0.04, 0, 0.004, 0.61, steel); part(g, 0.006, 0.03, 0.008, 0, 0.03, 0.62, steelLt);                                                                    // gas block + front sight post
++      for (const sx of [-1, 1]) part(g, 0.004, 0.02, 0.03, sx * 0.0145, 0.004, 0.885, black); part(g, 0.02, 0.004, 0.03, 0, 0.0185, 0.885, black);                                 // flash-hider slots
++      // reflex sight: hollow frame so the line of sight stays clear; red dot floats in the lens
++      part(g, 0.034, 0.006, 0.055, 0, 0.0525, 0.115, steel); part(g, 0.034, 0.006, 0.03, 0, 0.0765, 0.105, steel); for (const sx of [-1, 1]) part(g, 0.004, 0.028, 0.055, sx * 0.015, 0.0645, 0.115, steel);
++      part(g, 0.026, 0.02, 0.002, 0, 0.0645, 0.143, lens); part(g, 0.0035, 0.0035, 0.002, 0, 0.0645, 0.145, dot);
++      arms(g, true, [0.004, -0.085, 0.05], [-0.004, -0.045, 0.43]);
++      const mz = new THREE.Object3D(); mz.position.set(0, 0.004, -0.91); g.add(mz); this.vm.ar.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0.028, 0.022, -0.2); g.add(ej); this.vm.ar.eject = ej;
++    }
++    { // ---- KNIFE: cord-wrapped grip, guard, pommel, spine serrations, fuller, bright edge ----
++      const g = mk('knife', [0.2, -0.2, -0.36], [0.2, -0.2, -0.36], [-0.44, -0.2, 0.17], false);
++      part(g, 0.028, 0.03, 0.115, 0, 0, 0, cord); for (let i = 0; i < 5; i++) part(g, 0.0305, 0.0325, 0.005, 0, 0, -0.045 + i * 0.022, black); part(g, 0.036, 0.036, 0.014, 0, 0, -0.064, steelLt);   // grip wraps + pommel
++      part(g, 0.012, 0.055, 0.012, 0, 0, 0.065, steelLt); part(g, 0.014, 0.012, 0.014, 0, 0.0265, 0.06, steelLt);                                                                                           // guard
++      part(g, 0.007, 0.036, 0.18, 0, 0, 0.16, blade); part(g, 0.006, 0.02, 0.04, 0, 0.006, 0.265, blade); part(g, 0.005, 0.012, 0.03, 0, 0.012, 0.298, blade, 0.35); part(g, 0.009, 0.007, 0.2, 0, 0.0185, 0.165, steel);   // blade, tip, spine
++      part(g, 0.0074, 0.006, 0.12, 0, 0.004, 0.15, black); for (let i = 0; i < 6; i++) part(g, 0.0095, 0.004, 0.006, 0, 0.0235, 0.1 + i * 0.012, black);                                                     // fuller + spine serrations
++      arms(g, false, [0, -0.005, -0.01], null);
++    }
+   }
+ 
+   // ---------------- weapons ----------------
+@@ -125,13 +194,14 @@ export class Player {
+     return best;
+   }
+   promptFor(it) {
+-    if (!it) return ''; if (it.kind === 'pickup') return `[E]  PICK UP ${it.k.type === 'ar' ? 'RIFLE AMMO' : it.k.type === 'pistol' ? 'PISTOL AMMO' : 'GRENADES'} (+${it.k.amount})`;
+-    const s = it.s, owned = this.owned[s.weapon]; return owned ? `[E]  REFILL ${s.label} AMMO  ($${s.refill})` : `[E]  BUY ${s.label}  ($${s.cost})`;
++    if (!it) return ''; const key = `[${this.binds.label('interact')}]  `;
++    if (it.kind === 'pickup') return key + `PICK UP ${it.k.type === 'ar' ? 'RIFLE AMMO' : it.k.type === 'pistol' ? 'PISTOL AMMO' : 'GRENADES'} (+${it.k.amount})`;
++    const s = it.s, owned = this.owned[s.weapon]; return owned ? key + `REFILL ${s.label} AMMO  ($${s.refill})` : key + `BUY ${s.label}  ($${s.cost})`;
+   }
+   doInteract() {
+     const it = this.interact; if (!it) return; const g = this.g;
+     if (it.kind === 'pickup') {
+-      const k = it.k; if (!k.alive) return; k.alive = false; k.mesh.visible = false;
++      const k = it.k; if (!k.alive) return; k.alive = false; k.mesh.visible = false; if (k.glow) k.glow.on = false;   // the glow marker goes away with the item
+       if (k.type === 'grenade') this.grenades = Math.min(5, this.grenades + k.amount); else this.ammo[k.type].res = Math.min(WEAPONS[k.type].reserveMax, this.ammo[k.type].res + k.amount);
+       g.audio.play('pickup', { vol: 0.6, jitter: false }); return;
+     }
+@@ -143,13 +213,15 @@ export class Player {
+   // ---------------- per-frame ----------------
+   update(dt) {
+     const g = this.g, w = g.world, K = this.keys; const active = !g.paused && !g.over && this.locked;
+-    // stance
+-    if (this.ctrlHeld && active) { this.ctrlT += dt; this.stance = this.ctrlT > 0.8 && this.sliding <= 0 ? 2 : 1; } else if (this.stance > 0) { if (w.ceilingAt(this.x, this.z, 0.3, this.y + 1.0) > this.y + HEIGHT[0] + 0.02) this.stance = 0; }
++    K.aim = active && this.held('aim'); this.jumpQ = Math.max(0, this.jumpQ - dt);
++    // stance: tap crouch = crouch and stay, keep holding (0.3 s) = prone and stay, press again = stand up (waits until there is headroom)
++    if (this.ctrlHeld && active && !this.ctrlConsumed && this.stance === 1) { this.ctrlT += dt; if (this.ctrlT > 0.3 && this.sliding <= 0) this.stance = 2; }
++    if (this.standReq && this.stance > 0) { if (w.ceilingAt(this.x, this.z, 0.3, this.y + 1.0) > this.y + HEIGHT[0] + 0.02) { this.stance = 0; this.standReq = false; } } else this.standReq = false;
+     this.sliding = Math.max(0, this.sliding - dt);
+     // movement
+-    let ix = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0), iz = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0); if (!active) { ix = iz = 0; }
++    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0), iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0); if (!active) { ix = iz = 0; }
+     const il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; }
+-    const wantSprint = K.ShiftLeft && iz > 0.1 && this.stance === 0 && !K.aim; if (this.sprintLock && this.stamina > 12) this.sprintLock = false;
++    const wantSprint = this.held('sprint') && iz > 0.1 && this.stance === 0 && !K.aim; if (this.sprintLock && this.stamina > 12) this.sprintLock = false;
+     this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0 && active; if (this.sprinting) { this.stamina -= 22 * dt; if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false; } } else this.stamina = Math.min(100, this.stamina + 16 * dt);
+     let speed = this.stance === 2 ? 1.0 : this.stance === 1 ? 2.0 : this.sprinting ? 7.2 : 4.2; if (K.aim) speed *= 0.7;
+     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw); const wx = (-sy * iz + cy * ix) * speed, wz = (-cy * iz - sy * ix) * speed;
+@@ -159,7 +231,7 @@ export class Player {
+     const h = HEIGHT[this.sliding > 0 ? 1 : this.stance], pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, h); this.x = pos.x; this.z = pos.z; this.x = clamp(this.x, -47, 47); this.z = clamp(this.z, -47, 47);
+     // vertical
+     const ground = w.groundAt(this.x, this.z, 0.3, this.y);
+-    if (this.y <= ground + 0.02 && this.vy <= 0) { if (!this.grounded && this.vy < -9) { const imp = clamp((-this.vy - 9) / 11, 0, 1); g.shake(0.25, 0.05 + imp * 0.1); if (imp > 0.4) g.hurtPlayer(Math.round(imp * 25), this.x, this.z, true); } this.y = ground; this.vy = 0; this.grounded = true; if (K.Space && active && this.stance === 0) { this.vy = 6.9; this.grounded = false; K.Space = false; } }
++    if (this.y <= ground + 0.02 && this.vy <= 0) { if (!this.grounded && this.vy < -9) { const imp = clamp((-this.vy - 9) / 11, 0, 1); g.shake(0.25, 0.05 + imp * 0.1); if (imp > 0.4) g.hurtPlayer(Math.round(imp * 25), this.x, this.z, true); } this.y = ground; this.vy = 0; this.grounded = true; if (this.jumpQ > 0 && active && this.stance === 0 && this.sliding <= 0) { this.vy = 6.9; this.grounded = false; this.jumpQ = 0; } }
+     else { this.grounded = false; this.vy -= 22 * dt; this.y += this.vy * dt; const ce = w.ceilingAt(this.x, this.z, 0.3, this.y + 1.5); if (this.y + HEIGHT[0] > ce && this.vy > 0) { this.vy = 0; this.y = ce - HEIGHT[0] - 0.01; } if (this.y < ground) { this.y = ground; } }
+     this.floor = this.y > FH - 1 ? 1 : 0; this.stairs = this.floor ? w.stairsAt(this.x, this.z) : null; if (this.floor && !this.stairs) this.stairs = this.lastStairs || null; else if (this.stairs) this.lastStairs = this.stairs;
+     this.eye = damp(this.eye, g.over ? 0.3 : this.sliding > 0 ? 0.9 : EYE[this.stance], g.over ? 3 : 12, dt); this.eyeY = this.y + this.eye;
+@@ -179,13 +251,13 @@ export class Player {
+     const g = this.g, W = WEAPONS[this.cur]; const A = this.cur === 'knife' ? null : this.ammo[this.cur];
+     if (this.reloading > 0) { this.reloading -= dt; if (this.reloading <= 0) { const fill = Math.min(W.clip - A.clip, A.res); A.clip += fill; A.res -= fill; } }
+     if (this.pendingMelee && g.time >= this.pendingMelee) { this.pendingMelee = null; this.doMelee(); }
+-    const wants = W.auto ? this.mouseDown : this.clicked; this.clicked = false;
++    const fireHeld = active && this.held('fire'), wants = W.auto ? fireHeld : this.clicked; this.clicked = false;
+     if (active && wants && g.time >= this.nextFire && this.reloading <= 0 && !(this.sprinting && this.cur !== 'knife')) {
+       if (W.melee) this.melee(W);
+       else if (A.clip <= 0) { if (!this.emptyClick) { this.emptyClick = true; g.audio.play('click', { vol: 0.7 }); } this.nextFire = g.time + 0.2; if (A.res > 0) this.reload(); }
+       else { this.emptyClick = false; this.nextFire = g.time + 1 / W.rate; this.shoot(W); }
+     }
+-    if (!this.mouseDown) this.emptyClick = false;
++    if (!fireHeld) this.emptyClick = false;
+     // viewmodel animation
+     for (const k of Object.keys(this.vm)) this.vm[k].g.visible = k === this.cur;
+     const vm = this.vm[this.cur]; this.kick = damp(this.kick, 0, 13, dt); this.aim = vm.canAim && this.keys.aim && this.reloading <= 0 && !this.sprinting ? Math.min(1, this.aim + dt * 9) : Math.max(0, this.aim - dt * 9);
+@@ -211,6 +283,13 @@ export class Player {
+     // flashlight follows with lag
+     const d = new THREE.Vector3(); cam.getWorldDirection(d); this.lampDir = (this.lampDir || d.clone()).lerp(d, 1 - Math.exp(-16 * dt)).normalize();
+     this.lamp.position.copy(cam.position).addScaledVector(d, 0.1); this.lampTarget.position.copy(cam.position).addScaledVector(this.lampDir, 10); this.lamp.visible = this.lampOn;
++    // brighter the closer the beam lands on a wall / the ground, but the lit surface is held to a fixed ceiling so it never flashbangs.
++    // (spot light: lit surface brightness E = intensity / distance^2, so we choose E per distance and derive the intensity from it)
++    if (this.lampOn) {
++      this.lampT -= dt; if (this.lampT <= 0) { this.lampT = 0.04; const o = cam.position, ld = this.lampDir; this.lampDist = g.world.rayFirst(o.x, o.y, o.z, ld.x, ld.y, ld.z, 40); }
++      const dist = clamp(this.lampDist, 0.3, 40), near = smooth(0, 1, 1 - clamp(dist / 14, 0, 1)), E = this.lampE[0] + this.lampE[1] * near, want = clamp(E * dist * dist, 0.8, 1600);
++      this.lampI = damp(this.lampI, want, want > this.lampI ? 9 : 14, dt); this.lamp.intensity = this.lampI;
++    }
+     g.audio.setListener(cam); this.vmCam.fov = 62; this.vmCam.aspect = cam.aspect; this.vmCam.updateProjectionMatrix();
+   }
+   shake(dur, amt) { if (amt * 0 + amt >= this.shakeA * (this.shakeT / (this.shakeD || 1)) || this.shakeT <= 0) { this.shakeT = this.shakeD = dur; this.shakeA = amt; } }
+@@ -223,5 +302,6 @@ export class Player {
+     for (const l of this.g.world.lamps) { if (!l.on || l.f < 0.05) continue; const d = Math.hypot(l.x - px, l.y - py, l.z - pz); if (d > l.range) continue; const f = 1 - d / l.range; s += Math.min(1, l.power) * l.f * f * f; }
+     if (this.lampOn) s += 0.55; this.light = clamp(s, 0, 1);
+   }
+-  reset(x, y, z, yaw) { this.x = x; this.y = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.vel.set(0, 0); this.vy = 0; this.stamina = 100; this.stance = 0; this.sliding = 0; this.dying = 0; this.roll = 0; this.reloading = 0; this.raise = 0; this.eye = 1.62; this.lampDir = null; this.recoilDebt = 0; this.bloom = 0; this.grenades = Math.max(this.grenades, 2); }
++  reset(x, y, z, yaw) { this.x = x; this.y = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.vel.set(0, 0); this.vy = 0; this.stamina = 100; this.stance = 0; this.sliding = 0; this.dying = 0; this.roll = 0; this.reloading = 0; this.raise = 0; this.eye = 1.62; this.lampDir = null; this.recoilDebt = 0; this.bloom = 0;
++    this.nextFire = 0; this.nextGren = 0; this.lastShot = -9; this.pendingMelee = null; this.clicked = false; this.emptyClick = false; this.jumpQ = 0; this.standReq = false; this.ctrlHeld = false; this.ctrlConsumed = false; this.ctrlT = 0; this.reloadAnim = 0; this.swing = 1; this.sprintLock = false; this.lampI = 300; this.grenades = Math.max(this.grenades, 2); }
+ }
+diff --git a/js/textures.js b/js/textures.js
+index a32c837..eccbb2a 100644
+--- a/js/textures.js
++++ b/js/textures.js
+@@ -36,6 +36,132 @@ function grunge(size, seed, lo, hi, freq, detail, stain, stainCol) {
+   return { map: toTex(c), bump: bumpFrom(h, size) };
+ }
+ 
++
++// ---------------- detailed generators: car paint, gun steel / polymer, zombie skin + clothing ----------------
++const ridge = (n) => 1 - Math.abs(n * 2 - 1);                         // 1 on the noise "crest" line, 0 away from it
++function scratches(c, seed, count, len, alpha, col = '255,255,255') {
++  const g = c.getContext('2d'), r = new Rng(seed * 313 + 7), s = c.width; g.lineCap = 'round';
++  for (let i = 0; i < count; i++) { const x = r.range(0, s), y = r.range(0, s), a = r.range(-0.5, 0.5) + (r.chance(0.5) ? 0 : Math.PI / 2), l = s * r.range(0.02, len); g.strokeStyle = `rgba(${col},${r.range(0.05, alpha)})`; g.lineWidth = r.range(0.4, 1.3); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
++}
++function stains(c, seed, count, col, maxR, alpha = 0.7) {
++  const g = c.getContext('2d'), r = new Rng(seed * 719 + 3), s = c.width;
++  for (let i = 0; i < count; i++) {
++    const x = r.range(0, s), y = r.range(0, s), R = s * r.range(0.02, maxR); g.fillStyle = `rgba(${col},${r.range(0.3, alpha)})`; g.beginPath();
++    for (let k = 0; k <= 14; k++) { const a = k / 14 * TAU, rr = R * r.range(0.6, 1.25); g[k ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.8); } g.fill();
++    if (r.chance(0.5)) g.fillRect(x - 1, y, 2, s * r.range(0.04, 0.2));   // a drip
++  }
++}
++// near-white metallic car paint with flakes, clear-coat swirl, dirt, chips and rust bleeding through (tinted by the material colour)
++function carPaintTex(size, seed, rusty) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const flake = tnoise(u, v, 110, seed), swirl = tfbm(u, v, 5, seed + 3, 4), dirt = smooth(0.42, 0.85, tfbm(u, v, 3, seed + 9, 4)), streak = smooth(0.6, 0.9, tnoise(u * 0.1, v, 40, seed + 12) * 0.8 + 0.2 * tnoise(u, v, 90, seed + 5));
++    const rust = smooth(rusty ? 0.45 : 0.68, rusty ? 0.7 : 0.9, tfbm(u, v, 7, seed + 21, 5));
++    let col = [0.82 + 0.1 * flake - 0.1 * swirl, 0.82 + 0.1 * flake - 0.1 * swirl, 0.84 + 0.1 * flake - 0.08 * swirl];
++    col = mix(col, [0.2, 0.17, 0.14], dirt * 0.55 + streak * 0.35); col = mix(col, [0.55, 0.22, 0.08], rust * (rusty ? 0.9 : 0.7));
++    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.25 * flake - 0.4 * rust * tnoise(u, v, 60, seed + 2);
++    return col;
++  });
++  scratches(c, seed, size / 3, 0.2, 0.35, '230,230,235'); scratches(c, seed + 1, size / 6, 0.12, 0.5, '25,20,18'); stains(c, seed, 8, '40,6,6', 0.07, 0.5);
++  return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// blued gun steel: brushed along one axis, edge wear, oil sheen blotches
++function gunSteelTex(size, seed, light) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const brush = tnoise(u * 0.05, v, 160, seed) * 0.6 + tnoise(u * 0.08, v, 240, seed + 4) * 0.4, big = tfbm(u, v, 4, seed + 2, 4), wear = smooth(0.62, 0.9, tfbm(u, v, 9, seed + 7, 4));
++    const base = light ? [0.58, 0.6, 0.64] : [0.36, 0.38, 0.42]; let col = [base[0] + 0.1 * brush + 0.06 * big, base[1] + 0.1 * brush + 0.06 * big, base[2] + 0.11 * brush + 0.07 * big];
++    col = mix(col, [0.52, 0.53, 0.55], wear * 0.65); col = mix(col, [0.2, 0.1, 0.05], smooth(0.75, 0.95, tfbm(u, v, 5, seed + 19, 3)) * 0.35);
++    h[(v * size | 0) * size + (u * size | 0)] = 0.5 + 0.3 * brush - 0.2 * wear; return col;
++  });
++  scratches(c, seed, size / 2, 0.25, 0.28, '200,205,210'); return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// stippled black polymer with a faint dust of grey where it is handled
++function polymerTex(size, seed) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const dot = tnoise(u, v, 200, seed), dot2 = tnoise(u, v, 90, seed + 1), worn = smooth(0.55, 0.9, tfbm(u, v, 5, seed + 5, 4)); const k = 0.26 + 0.1 * dot + 0.05 * dot2 + 0.12 * worn;
++    h[(v * size | 0) * size + (u * size | 0)] = 0.3 + 0.7 * dot; return [k, k, k * 1.05];
++  });
++  scratches(c, seed, size / 5, 0.15, 0.2, '120,120,125'); return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// diamond checkering for pistol grips and the rifle hand-guard
++function checkerTex(size) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => { const n = 18, a = Math.abs(((u + v) * n) % 1 - 0.5), b = Math.abs(((u - v) * n + 1000) % 1 - 0.5), t = Math.min(a, b) * 2; h[(v * size | 0) * size + (u * size | 0)] = t; const k = 0.2 + 0.16 * t; return [k, k, k * 1.05]; });
++  return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// knife: satin blade with a bright cutting edge + blood tarnish, and a wrapped para-cord grip
++function bladeTex(size) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => { const edge = smooth(0.82, 1, v), spine = 1 - smooth(0.0, 0.1, v), brush = tnoise(u * 0.05, v, 180, 3); let col = [0.55 + 0.15 * brush + 0.25 * edge, 0.57 + 0.15 * brush + 0.25 * edge, 0.6 + 0.15 * brush + 0.25 * edge]; col = mix(col, [0.2, 0.2, 0.22], spine * 0.5); col = mix(col, [0.28, 0.04, 0.04], smooth(0.5, 0.8, tfbm(u, v, 5, 8, 3)) * 0.55); h[(v * size | 0) * size + (u * size | 0)] = 0.5 + 0.3 * brush; return col; });
++  return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++function cordTex(size) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => { const w = Math.abs(((v * 26) + Math.sin(u * 30) * 0.15) % 1 - 0.5) * 2, n = tnoise(u, v, 60, 4); h[(v * size | 0) * size + (u * size | 0)] = 1 - w; const k = (0.07 + 0.2 * (1 - w)) * (0.8 + 0.4 * n); return [k * 0.9, k * 1.1, k * 0.8]; });
++  return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt
++function zombieSkinTex(size, seed, tone) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const mott = tfbm(u, v, 5, seed, 5), fine = tnoise(u, v, 120, seed + 3), bruise = smooth(0.55, 0.85, tfbm(u, v, 3, seed + 11, 4)), vein = smooth(0.84, 0.97, ridge(tfbm(u, v, 7, seed + 17, 3))) * smooth(0.3, 0.6, tfbm(u, v, 2, seed + 4, 2));
++    const wn = tfbm(u, v, 4, seed + 31, 4), wound = smooth(0.7, 0.74, wn) * (1 - smooth(0.8, 0.86, wn)), rawc = smooth(0.8, 0.9, wn);
++    let col = mix(tone[0], tone[1], mott * 0.9 + fine * 0.15); col = mix(col, [0.3, 0.17, 0.3], bruise * 0.5); col = mix(col, [0.12, 0.1, 0.22], vein * 0.8);
++    col = mix(col, [0.12, 0.02, 0.03], wound); col = mix(col, [0.45, 0.04, 0.05], rawc * 0.9); col = mix(col, [0.17, 0.12, 0.08], smooth(0.6, 0.9, tfbm(u, v, 4, seed + 41, 4)) * 0.5);
++    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.2 * fine - 0.35 * wound - 0.15 * vein + 0.1 * rawc; return col;
++  });
++  return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// shirts: kind 0 = red flannel, 1 = filthy grey tee, 2 = hi-vis work shirt. All torn, blood-soaked, dirty at the hem.
++function shirtTex(size, seed, kind) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const weave = 0.9 + 0.1 * Math.sin(u * size * 1.2) * Math.sin(v * size * 1.2), grime = smooth(0.4, 0.85, tfbm(u, v, 4, seed, 4)), hem = smooth(0.55, 1, v) * 0.6; let col;
++    if (kind === 0) { const a = Math.sin(u * TAU * 5) * 0.5 + 0.5, b = Math.sin(v * TAU * 5) * 0.5 + 0.5, p = Math.max(a, b) > 0.8 ? 1 : 0; col = mix([0.38, 0.05, 0.05], [0.09, 0.07, 0.07], p * 0.8 + (a * b) * 0.3); }
++    else if (kind === 1) col = mix([0.3, 0.3, 0.28], [0.44, 0.43, 0.4], tfbm(u, v, 6, seed + 2, 3));
++    else { const band = Math.abs((v * 4) % 1 - 0.5) < 0.07 ? 1 : 0; col = band ? [0.75, 0.75, 0.68] : mix([0.55, 0.32, 0.05], [0.7, 0.45, 0.08], tfbm(u, v, 5, seed + 2, 3)); }
++    col = mix(col.map((x) => x * weave), [0.07, 0.05, 0.04], grime * 0.5 + hem);
++    const bl = smooth(0.6, 0.75, tfbm(u, v, 3, seed + 29, 4)); col = mix(col, [0.28, 0.02, 0.03], bl * 0.85);
++    const tear = smooth(0.8, 0.85, tfbm(u, v, 6, seed + 51, 4)); col = mix(col, [0.13, 0.1, 0.1], tear);
++    h[(v * size | 0) * size + (u * size | 0)] = 0.5 * weave - 0.4 * tear; return col;
++  });
++  stains(c, seed, 5, '70,5,6', 0.09, 0.65); return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++function jeansTex(size, seed, dark) {
++  const h = new Float32Array(size * size);
++  const c = paint(size, (u, v) => {
++    const twill = 0.8 + 0.2 * Math.sin((u + v) * size * 1.6), fade = tfbm(u, v, 3, seed, 5), knee = smooth(0.35, 0.5, v) * (1 - smooth(0.5, 0.65, v)), grime = smooth(0.45, 0.9, tfbm(u, v, 4, seed + 7, 4));
++    const base = dark ? [0.07, 0.09, 0.16] : [0.14, 0.2, 0.34]; let col = mix(base, [0.32, 0.4, 0.52], fade * 0.5 + knee * 0.35); col = col.map((x) => x * twill);
++    col = mix(col, [0.1, 0.07, 0.05], grime * 0.55 + smooth(0.7, 1, v) * 0.5); const tear = smooth(0.8, 0.86, tfbm(u, v, 5, seed + 61, 4)); col = mix(col, [0.4, 0.28, 0.24], tear * 0.7);
++    h[(v * size | 0) * size + (u * size | 0)] = 0.5 * twill - 0.3 * tear; return col;
++  });
++  stains(c, seed, 6, '55,5,6', 0.08, 0.6); return { map: toTex(c), bump: bumpFrom(h, size) };
++}
++// a printed label for the ammo crates: big text on a coloured stencil box
++export function ammoLabelCanvas(text, sub, color) {
++  const [c, g] = canvas(256, 128); g.fillStyle = color; g.fillRect(0, 0, 256, 128); g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 6; g.strokeRect(5, 5, 246, 118);
++  g.fillStyle = '#f2ecd0'; g.font = 'bold 54px Impact, sans-serif'; g.textAlign = 'center'; g.fillText(text, 128, 64); g.font = 'bold 26px Impact, sans-serif'; g.fillText(sub, 128, 104);
++  for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`; g.fillRect(Math.random() * 256, Math.random() * 128, Math.random() * 6, Math.random() * 2); }
++  return c;
++}
++export function barrelLabelCanvas(hazard) {
++  const [c, g] = canvas(256, 256); g.fillStyle = hazard ? '#a8180c' : '#59606a'; g.fillRect(0, 0, 256, 256);
++  for (let y = 0; y < 256; y += 28) { g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, y, 256, 4); }
++  g.fillStyle = '#f2c230'; g.beginPath(); g.moveTo(128, 70); g.lineTo(188, 170); g.lineTo(68, 170); g.closePath(); g.fill(); g.fillStyle = '#111'; g.font = 'bold 76px Impact, sans-serif'; g.textAlign = 'center'; g.fillText('!', 128, 156);
++  g.font = 'bold 30px Impact, sans-serif'; g.fillStyle = '#f2ecd0'; g.fillText(hazard ? 'EXPLOSIVE' : 'FLAMMABLE', 128, 214);
++  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(30,12,4,${Math.random() * 0.25})`; g.fillRect(Math.random() * 256, Math.random() * 256, Math.random() * 14, Math.random() * 3); }
++  return c;
++}
++export function crackCanvas(size = 256) {
++  const [c, g] = canvas(size), r = new Rng(404), m = size / 2;
++  const gr = g.createRadialGradient(m, m, 0, m, m, m); gr.addColorStop(0, 'rgba(8,5,3,0.96)'); gr.addColorStop(0.45, 'rgba(14,10,7,0.7)'); gr.addColorStop(1, 'rgba(14,10,7,0)'); g.fillStyle = gr; g.fillRect(0, 0, size, size);
++  g.lineCap = 'round'; for (let i = 0; i < 26; i++) { let a = r.range(0, TAU), x = m, y = m, w = r.range(2, 5); g.strokeStyle = 'rgba(2,1,1,0.9)'; for (let k = 0; k < 7; k++) { const l = size * r.range(0.04, 0.09); g.lineWidth = w; g.beginPath(); g.moveTo(x, y); x += Math.cos(a) * l; y += Math.sin(a) * l; g.lineTo(x, y); g.stroke(); a += r.range(-0.6, 0.6); w *= 0.8; } }
++  g.fillStyle = 'rgba(1,1,1,0.97)'; g.beginPath(); for (let k = 0; k <= 16; k++) { const a = k / 16 * TAU, rr = size * 0.1 * r.range(0.7, 1.2); g[k ? 'lineTo' : 'moveTo'](m + Math.cos(a) * rr, m + Math.sin(a) * rr); } g.fill();
++  return c;
++}
++
+ export function buildTextures(size = 256) {
+   const T = {};
+   T.concrete = grunge(size, 1, [0.26, 0.26, 0.27], [0.5, 0.5, 0.5], 4, 0.35, 0.55, [0.07, 0.07, 0.065]);
+@@ -73,6 +199,12 @@ export function buildTextures(size = 256) {
+     T.wood = { map: toTex(make(5, [0.18, 0.1, 0.06], [0.42, 0.27, 0.15])), bump: bumpFrom(h, size) };
+     T.crate = { map: toTex(make(15, [0.3, 0.2, 0.1], [0.55, 0.38, 0.2])), bump: T.wood.bump };
+   }
++  // detailed sets (small, so they are cheap even on the low preset)
++  const sm = Math.min(size, 192), tiny = Math.min(size, 128);
++  T.carPaint = carPaintTex(size, 31, false); T.carRust = carPaintTex(size, 37, true);
++  T.gunSteel = gunSteelTex(tiny, 41, false); T.gunSteelLight = gunSteelTex(tiny, 43, true); T.polymer = polymerTex(tiny, 47); T.checker = checkerTex(tiny); T.blade = bladeTex(tiny); T.cord = cordTex(tiny);
++  T.zSkin = [zombieSkinTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieSkinTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieSkinTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
++  T.zShirt = [shirtTex(sm, 61, 0), shirtTex(sm, 63, 1), shirtTex(sm, 67, 2)]; T.zPants = [jeansTex(sm, 71, true), jeansTex(sm, 73, false)];
+   return T;
+ }
+ 
+@@ -144,7 +276,7 @@ export function buildSprites() {
+   for (let i = 0; i < 6; i++) S.blood.push(ctex(bloodSplatCanvas(256, i + 1)));
+   S.pool = ctex(bloodSplatCanvas(256, 77));
+   S.hole = ctex(bulletHoleCanvas(64)); S.scorch = ctex(scorchCanvas(128));
+-  S.soft = ctex(softCanvas(64)); S.softWarm = ctex(softCanvas(64, '255,190,110')); S.puff = ctex(puffCanvas(128, 1)); S.star = ctex(starCanvas(128));
++  S.crack = ctex(crackCanvas(256)); S.soft = ctex(softCanvas(64)); S.softWarm = ctex(softCanvas(64, '255,190,110')); S.puff = ctex(puffCanvas(128, 1)); S.star = ctex(starCanvas(128));
+   S.sky = ctex(skyCanvas()); S.sky.mapping = THREE.EquirectangularReflectionMapping;
+   return S;
+ }
+diff --git a/js/world.js b/js/world.js
+index 8102fdf..4f6891b 100644
+--- a/js/world.js
++++ b/js/world.js
+@@ -2,7 +2,7 @@
+ import * as THREE from 'three';
+ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+ import { Rng, clamp, TAU } from './util.js';
+-import { signCanvas, ctex } from './textures.js';
++import { signCanvas, ctex, ammoLabelCanvas, barrelLabelCanvas } from './textures.js';
+ 
+ export const FH = 3.3;      // floor height
+ export const HALF = 48;     // arena half-size
+@@ -22,7 +22,7 @@ export function rayBox(ox, oy, oz, dx, dy, dz, b) {
+   _hit.t = tmin < 0 ? 0 : tmin; _hit.t2 = tmax; _hit.nx = nx; _hit.ny = ny; _hit.nz = nz; return _hit;
+ }
+ 
+-const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', plaster: 'concrete', roof: 'concrete', sidewalk: 'concrete', wood: 'wood', crate: 'wood', metal: 'metal', rust: 'metal', carpaint: 'metal', barrelRed: 'metal', barrelGray: 'metal', rubber: 'concrete', bulb: 'metal', dark: 'metal' };
++const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', plaster: 'concrete', roof: 'concrete', sidewalk: 'concrete', wood: 'wood', crate: 'wood', metal: 'metal', rust: 'metal', carpaint: 'metal', barrelRed: 'metal', barrelGray: 'metal', rubber: 'concrete', bulb: 'metal', dark: 'metal', glass: 'glass', tail: 'metal', head: 'metal', carRed: 'metal', carBlue: 'metal', carWhite: 'metal', carGreen: 'metal', carGray: 'metal', carYellow: 'metal', carRust: 'metal', trim: 'metal' };
+ 
+ class Nav {
+   constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); }
+@@ -91,6 +91,18 @@ export class World {
+     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
+     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
+     m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
++    // cars: metallic flaked paint in several colours, a rusted wreck, chrome-ish trim and lights
++    const paint = (t, c) => std(t, { r: 0.28, m: 0.6, c, bump: 0.5 });
++    m.carRed = paint(T.carPaint, 0x8a1a16); m.carBlue = paint(T.carPaint, 0x2b4a7c); m.carWhite = paint(T.carPaint, 0xc9c9c2); m.carGreen = paint(T.carPaint, 0x2c5a3c); m.carGray = paint(T.carPaint, 0x5c6066); m.carYellow = paint(T.carPaint, 0xb89a1e); m.carRust = paint(T.carRust, 0x9a7050);
++    m.trim = std(T.gunSteelLight, { r: 0.3, m: 0.9, c: 0xbababa });
++    m.tail = new THREE.MeshBasicMaterial({ color: 0x5a0a06 }); m.head = new THREE.MeshBasicMaterial({ color: 0xb5ad98 });
++    // windows are black; on the High preset they become real mirrors (environment baked by bakeMirror)
++    this.mirrorWindows = this.q.name === 'high';
++    m.glass = this.mirrorWindows ? new THREE.MeshStandardMaterial({ color: 0x0b0c0e, metalness: 1, roughness: 0.025, envMapIntensity: 1.35 }) : new THREE.MeshStandardMaterial({ color: 0x030304, metalness: 0.2, roughness: 0.12 });
++    // barrels
++    const lab = (hz) => { const t = ctex(barrelLabelCanvas(hz)); t.wrapS = THREE.RepeatWrapping; return t; };
++    m.barrelRed = new THREE.MeshStandardMaterial({ map: lab(true), roughness: 0.45, metalness: 0.55 }); m.barrelGray = new THREE.MeshStandardMaterial({ map: lab(false), roughness: 0.5, metalness: 0.6 });
++    m.barrelRing = std(null, { c: 0x2a1410, r: 0.5, m: 0.7 });
+     return m;
+   }
+ 
+@@ -141,6 +153,12 @@ export class World {
+     }
+     out.sort((a, b) => a.t - b.t); return out;
+   }
++  // distance to the nearest solid thing along a ray (no allocation; used by the flashlight every frame)
++  rayFirst(ox, oy, oz, dx, dy, dz, maxT) {
++    let best = maxT; const cs = this.colliders;
++    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead) continue; const h = rayBox(ox, oy, oz, dx, dy, dz, c); if (h && h.t < best && h.t2 > 0.02) best = h.t; }
++    return best;
++  }
+   los(ax, ay, az, bx, by, bz) {
+     const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders;
+     for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < 0.3) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
+@@ -152,7 +170,7 @@ export class World {
+     const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, m = o.uv || 2;
+     const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+     for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / m, uv.getY(i) * dims[f][1] / m); }
+-    if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); (this.batches[mat] || (this.batches[mat] = [])).push(g);
++    if (o.rx) g.rotateX(o.rx); if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); (this.batches[mat] || (this.batches[mat] = [])).push(g);
+     if (o.collide === false) return null;
+     const ry = o.ry || 0, ex = Math.abs(Math.cos(ry)) * w / 2 + Math.abs(Math.sin(ry)) * d / 2, ez = Math.abs(Math.sin(ry)) * w / 2 + Math.abs(Math.cos(ry)) * d / 2;
+     return this.addCollider({ x0: cx - ex, x1: cx + ex, y0: cy - h / 2, y1: cy + h / 2, z0: cz - ez, z1: cz + ez, surf: o.surf || SURF[mat] || 'concrete' });
+@@ -240,10 +258,14 @@ export class World {
+   crate(x, z, s, y = 0) { this.box('crate', x, y + s / 2, z, s, s, s, { uv: 1 }); }
+   barrier(x, z, ry) { this.box('concrete', x, 0.4, z, 2.6, 0.8, 0.55, { uv: 1.5, ry }); }
+   barrel(x, z, explosive, y = 0) {
+-    const mat = explosive ? this.mats.barrelRed : this.mats.barrelGray;
+-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 14), mat); m.position.set(x, y + 0.45, z); m.castShadow = m.receiveShadow = true; this.group.add(m);
++    // every barrel is explosive now: one bullet and it goes up. (the red / grey colour is only a label)
++    explosive = true; const mat = (this.rng.chance(0.55) ? this.mats.barrelRed : this.mats.barrelGray);
++    const g = new THREE.Group(); g.position.set(x, y + 0.45, z); g.rotation.y = this.rng.range(0, TAU);
++    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), mat), lid = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.03, 16), this.mats.barrelRing); lid.position.y = 0.455;
++    g.add(body, lid); for (const yy of [-0.28, 0.28]) { const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.315, 0.315, 0.035, 16), this.mats.barrelRing); ring.position.y = yy; g.add(ring); }
++    g.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } }); this.group.add(g);
+     const c = this.addCollider({ x0: x - 0.3, x1: x + 0.3, y0: y, y1: y + 0.9, z0: z - 0.3, z1: z + 0.3, surf: 'metal' });
+-    const b = { mesh: m, c, explosive, hp: 55, x, y: y + 0.45, z, fuse: -1 }; c.barrel = b; this.barrels.push(b);
++    const b = { mesh: g, c, explosive, hp: 1, x, y: y + 0.45, z, fuse: -1 }; c.barrel = b; this.barrels.push(b);
+   }
+ 
+   // wall along axis direction (dx,dz) in {(±1,0),(0,±1)} with holes [{a,b,y0,y1}]
+@@ -326,25 +348,51 @@ export class World {
+   }
+ 
+   streetLamps() {
++    // poles stand on the sidewalk, just behind the kerb (kerbs are at |x| = 12.5 / 17.5 / 42.5), with the arm reaching out over the street
+     const pts = [];
+-    for (const z of [-36, -18, 0, 18, 36]) { pts.push([-13.5, z]); pts.push([13.5, z]); }
+-    pts.push([-44, -44], [44, -44], [-44, 44], [44, 44]);
+-    for (const [x, z] of pts) {
+-      this.cyl('metal', x, 3.5, z, 0.09, 7); const dir = x > 0 ? -1 : 1;
++    for (const z of [-36, -18, 0, 18, 36]) { pts.push([-11.8, z, -1]); pts.push([11.8, z, 1]); }
++    pts.push([-41.7, -41.7, 1], [41.7, -41.7, -1], [-41.7, 41.7, 1], [41.7, 41.7, -1]);
++    for (const [x, z, dir] of pts) {
++      this.cyl('metal', x, 3.5, z, 0.09, 7); this.cyl('metal', x, 0.25, z, 0.17, 0.5, { collide: false });
+       this.box('metal', x + dir * 0.7, 6.9, z, 1.5, 0.1, 0.1, { collide: false }); this.box('bulb', x + dir * 1.35, 6.8, z, 0.6, 0.12, 0.3, { collide: false });
+       const k = this.rng.next(); this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
+     }
+   }
++  wheel(x, z, ry, lx, lz) {
++    const c = Math.cos(ry), sn = Math.sin(ry), px = x + lx * c + lz * sn, pz = z - lx * sn + lz * c;
++    const t = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 18); t.rotateZ(Math.PI / 2); t.rotateY(ry); t.translate(px, 0.34, pz); (this.batches.rubber || (this.batches.rubber = [])).push(t);
++    const r = new THREE.CylinderGeometry(0.21, 0.21, 0.29, 12); r.rotateZ(Math.PI / 2); r.rotateY(ry); r.translate(px, 0.34, pz); (this.batches.trim || (this.batches.trim = [])).push(r);
++  }
++  car(x, z, ry, paintName) {
++    (this.carList || (this.carList = [])).push({ x, z, ry });
++    const c = Math.cos(ry), sn = Math.sin(ry), L = (lx, lz) => [x + lx * c + lz * sn, z - lx * sn + lz * c];
++    const part = (mat, lx, ly, lz, w, h, d, o = {}) => { const [px, pz] = L(lx, lz); return this.box(mat, px, ly, pz, w, h, d, { ry, collide: false, uv: 2, ...o }); };
++    const P = paintName;
++    part(P, 0, 0.64, 0, 1.8, 0.76, 4.3, { collide: true });                    // main body
++    part(P, 0, 1.3, -0.3, 1.64, 0.6, 1.7, { collide: true });                  // cabin
++    part(P, 0, 1.09, 1.45, 1.76, 0.12, 1.4); part(P, 0, 1.1, -1.72, 1.76, 0.14, 0.82);   // hood, boot lid
++    // sloped windscreen + rear window over stepped fill so the roof line is not a plain box
++    for (const [lz, ly, d] of [[0.725, 1.1, 0.35], [0.65, 1.3, 0.2], [0.585, 1.5, 0.07]]) part(P, 0, ly, lz, 1.64, 0.2, d);
++    for (const [lz, ly, d] of [[-1.35, 1.1, 0.4], [-1.275, 1.3, 0.25], [-1.2, 1.5, 0.1]]) part(P, 0, ly, lz, 1.64, 0.2, d);
++    part('glass', 0, 1.3, 0.8, 1.5, 0.74, 0.045, { rx: -0.66 }); part('glass', 0, 1.3, -1.4, 1.5, 0.74, 0.045, { rx: 0.66 });
++    for (const sx of [-1, 1]) { part('glass', sx * 0.83, 1.33, -0.05, 0.03, 0.4, 0.62); part('glass', sx * 0.83, 1.33, -0.78, 0.03, 0.4, 0.55); part(P, sx * 0.97, 1.16, 0.45, 0.12, 0.1, 0.17); }   // side windows, mirrors
++    part('dark', 0, 0.42, 2.2, 1.86, 0.2, 0.22); part('dark', 0, 0.42, -2.2, 1.86, 0.2, 0.22); part('dark', 0, 0.75, 2.17, 1.0, 0.2, 0.04); part('dark', 0, 0.3, 0, 1.7, 0.1, 4.0);   // bumpers, grille, sill
++    part('sidewalk', 0, 0.66, -2.18, 0.5, 0.12, 0.02);                                                                                                                                   // number plate
++    for (const sx of [-1, 1]) {
++      part('head', sx * 0.62, 0.78, 2.17, 0.36, 0.15, 0.06); part('tail', sx * 0.62, 0.8, -2.16, 0.38, 0.14, 0.05);
++      const [hx, hz] = L(sx * 0.62, 2.32), [tx, tz] = L(sx * 0.62, -2.3);
++      this.lamp(hx, 0.8, hz, { color: 0xfff0c0, power: 0.22, range: 6, flicker: 'unstable', glow: 1.15 }); this.lamp(tx, 0.82, tz, { color: 0xff2210, power: 0.2, range: 5, flicker: 'unstable', glow: 0.8 });
++      for (const lz of [1.4, -1.4]) this.wheel(x, z, ry, sx * 0.9, lz);
++    }
++  }
+   cars() {
+-    const r = this.rng, n = 8 + this.level;
++    const r = this.rng, n = 8 + this.level, paints = ['carRed', 'carBlue', 'carWhite', 'carGreen', 'carGray', 'carYellow', 'carRust', 'carRust'];
+     for (let i = 0; i < n; i++) {
+       let x, z, alongX;
+       if (r.chance(0.5)) { x = r.pick([-15, 15]) + r.range(-1.5, 1.5); z = r.range(-42, 42); alongX = false; } else { x = r.range(-42, 42); z = r.pick([-15, 15]) + r.range(-1.5, 1.5); alongX = true; }
+       if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 9 || (Math.abs(x) < 14 && z < -22 && z > -40)) continue;
+-      const paint = r.pick(['carpaint', 'rust', 'carpaint']), L = 4.3, W = 1.8, ry = alongX ? Math.PI / 2 : 0;
+-      this.box(paint, x, 0.65, z, W, 0.8, L, { uv: 2, ry }); this.box(paint, x, 1.3, z, 1.65, 0.6, 2.2, { uv: 2, ry });
+-      for (const zz of [-1.4, 1.4]) for (const xx of [-0.9, 0.9]) { const px = alongX ? x + zz : x + xx, pz = alongX ? z + xx : z + zz; this.cyl('rubber', px, 0.33, pz, 0.33, 0.25, { collide: false }); }
+-      if (r.chance(0.25)) this.lamp(x, 0.7, z + (alongX ? 0 : 2.2), { color: 0xff2010, power: 0.5, range: 7, flicker: 'strobe', glow: 0.8 });
++      const base = alongX ? Math.PI / 2 : 0, ry = base + (r.chance(0.5) ? Math.PI : 0);   // half of them face the other way
++      this.car(x, z, ry, r.pick(paints));
+     }
+   }
+   barrelsAndClutter() {
+@@ -365,13 +413,28 @@ export class World {
+   }
+   pickup(x, y, z, type) {
+     type = type || this.rng.pick(['pistol', 'ar', 'ar', 'grenade']);
+-    const g = new THREE.Group(); const col = type === 'grenade' ? 0x2d3b22 : 0x4c5632;
+-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 0.24), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.4 }));
+-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: type === 'ar' ? 0xffd040 : 0x40ff60 }));
+-    g.add(body, strip); g.position.set(x, y + 0.2, z); g.castShadow = true; this.group.add(g);
++    const g = new THREE.Group(), std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.35, ...o }), box = (w, h, d, mat, px = 0, py = 0, pz = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(px, py, pz); g.add(m); return m; };
++    const brass = std({ color: 0xc89a3a, metalness: 0.9, roughness: 0.3 }), lead = std({ color: 0x8a6a4a, metalness: 0.7, roughness: 0.4 });
++    const labelTex = (a, b, col) => { const t = ctex(ammoLabelCanvas(a, b, col)); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 }); };
++    const lamp = { pistol: 0x5fd8ff, ar: 0xffc040, grenade: 0xff6a40 }[type];
++    if (type === 'pistol') {            // small olive box of 9mm with rounds standing on top
++      box(0.3, 0.14, 0.2, std({ color: 0x4d5a2b })); box(0.302, 0.05, 0.202, std({ color: 0x2b3318 }), 0, 0.045, 0); const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.1), labelTex('9MM', 'PISTOL', '#2f5a6a')); lb.position.set(0, -0.005, 0.1015); g.add(lb);
++      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.035, 8), brass); b.position.set(-0.1 + i * 0.04, 0.105, (i % 2) * 0.05 - 0.025); g.add(b); const t = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.0095, 0.014, 8), lead); t.position.set(b.position.x, 0.1295, b.position.z); g.add(t); }
++    } else if (type === 'ar') {         // long wooden crate, tan lid, belt of rifle rounds laid on top
++      box(0.5, 0.2, 0.26, std({ color: 0x5a4226, roughness: 0.85 })); box(0.505, 0.04, 0.265, std({ color: 0x35260f }), 0, 0.07, 0); box(0.04, 0.205, 0.265, std({ color: 0xd8b030 }), -0.17, 0, 0); box(0.04, 0.205, 0.265, std({ color: 0xd8b030 }), 0.17, 0, 0);
++      const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), labelTex('5.56', 'RIFLE', '#7a5a14')); lb.position.set(0, 0.0, 0.1325); g.add(lb);
++      for (let i = 0; i < 9; i++) {
++        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), brass); b.rotation.x = Math.PI / 2; b.position.set(-0.12 + (i % 3) * 0.12, 0.118, -0.06 + ((i / 3) | 0) * 0.06); g.add(b);
++        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0105, 0.018, 8), lead); t.rotation.x = Math.PI / 2; t.position.set(b.position.x, b.position.y, b.position.z + 0.034); g.add(t);
++      }
++    } else {                            // frag grenades in a small crate
++      box(0.34, 0.1, 0.22, std({ color: 0x2d3b22 })); const lb = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), labelTex('FRAG', 'x2', '#6a2a14')); lb.position.set(0, 0, 0.1115); g.add(lb);
++      for (const sx of [-0.08, 0.08]) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), std({ color: 0x3a4a2a, roughness: 0.45, metalness: 0.5 })); b.scale.y = 1.15; b.position.set(sx, 0.125, 0); g.add(b); const top = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.04, 8), std({ color: 0x8a8a8a, metalness: 0.9 })); top.position.set(sx, 0.2, 0); g.add(top); const sp = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.07, 0.02), std({ color: 0x9a9a9a, metalness: 0.9 })); sp.position.set(sx + 0.03, 0.17, 0); g.add(sp); }
++    }
++    g.position.set(x, y + 0.2, z); g.rotation.y = this.rng.range(0, TAU); g.traverse((o) => { if (o.isMesh) o.castShadow = true; }); this.group.add(g);
+     const amt = type === 'pistol' ? 24 : type === 'ar' ? 60 : 2;
+-    this.pickups.push({ mesh: g, type, amount: amt, x, y: y + 0.2, z, alive: true, seed: Math.random() * 10 });
+-    this.lamp(x, y + 0.4, z, { color: type === 'ar' ? 0xffd040 : 0x40ff60, power: 0.05, range: 3, glow: 0.7 });
++    const glow = this.lamp(x, y + 0.4, z, { color: lamp, power: 0.05, range: 3, glow: 0.7 });
++    this.pickups.push({ mesh: g, type, amount: amt, x, y: y + 0.2, z, alive: true, seed: Math.random() * 10, glow });
+   }
+ 
+   // ---------------- glow sprites (instanced additive quads for every lamp) ----------------
+@@ -402,9 +465,13 @@ export class World {
+       s.dBottom = nav.bfs(nav.b0, s.bi); s.dTop = nav.bfs(nav.b1, s.ti);
+     }
+   }
++  // every walkable cell on a 1 m grid that the player can actually reach: zombies may now crawl out of the ground anywhere on the map
+   makeSpawns() {
+-    const raw = [[-44, -20], [44, -20], [-44, 0], [44, 0], [-44, 22], [44, 22], [-22, 44], [22, 44], [0, 44], [-15, 44], [15, 44], [-15, 20], [15, -10], [-15, -10]];
+-    for (const [x, z] of raw) { const i = this.nav.freeNear(this.nav.b0, x, z); if (i >= 0) this.spawn.push({ x: this.nav.center(i % NAV_N), z: this.nav.center((i / NAV_N) | 0) }); }
++    const nav = this.nav, si = nav.freeNear(nav.b0, this.playerStart.x, this.playerStart.z), reach = nav.bfs(nav.b0, si); this.spawn = [];
++    for (let j = 0; j < NAV_N; j += 2) for (let i = 0; i < NAV_N; i += 2) {
++      const x = nav.center(i), z = nav.center(j); if (Math.abs(x) > 45.5 || Math.abs(z) > 45.5) continue;
++      const idx = j * NAV_N + i; if (nav.b0[idx] || reach[idx] === 32767) continue; this.spawn.push({ x, z });
++    }
+   }
+   // which stairs is this point inside (for upper-floor logic)
+   stairsAt(x, z) { for (const s of this.stairs) { const b = s.bounds; if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) return s; } return null; }
+@@ -435,7 +502,17 @@ export class World {
+     for (const k of this.pickups) if (k.alive) { k.mesh.position.y = k.y + Math.sin(t * 2 + k.seed) * 0.04; k.mesh.rotation.y += dt * 0.6; }
+   }
+ 
++  // High preset: render the street once into a cube map so the black car windows act as real mirrors
++  bakeMirror(renderer, x = 0, z = 0) {
++    if (!this.mirrorWindows) return;
++    if (!this.mirrorRT) this.mirrorRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
++    const cc = new THREE.CubeCamera(0.2, 160, this.mirrorRT); cc.position.set(x, 1.6, z); this.scene.add(cc);
++    try { cc.update(renderer, this.scene); this.mats.glass.envMap = this.mirrorRT.texture; this.mats.glass.needsUpdate = true; } catch (e) { console.warn('mirror bake failed', e); }
++    this.scene.remove(cc);
++  }
++
+   dispose() {
++    if (this.mirrorRT) this.mirrorRT.dispose();
+     this.scene.remove(this.group); this.lightPool.forEach((l) => this.scene.remove(l));
+     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+   }
+diff --git a/js/zombies.js b/js/zombies.js
+index 5fe1723..6fef4d5 100644
+--- a/js/zombies.js
++++ b/js/zombies.js
+@@ -1,12 +1,12 @@
+ // Zombies: procedural model, animation, AI (vision cone, hearing, stealth), flow-field navigation incl. stairs, death/gore.
+ import * as THREE from 'three';
+-import { rand, pick, clamp, lerp, TAU, DEG } from './util.js';
++import { rand, pick, clamp, lerp, smooth as smoothstep, TAU, DEG } from './util.js';
+ import { rayBox, FH } from './world.js';
+ 
+ const TIERS = {
+-  regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [0.7, 0.8, 0.65] },
+-  strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.55, 0.62, 0.5] },
+-  boss: { hp: 900, scale: 1.6, speed: 3.4, dmg: 38, reach: 2.5, tint: [0.55, 0.5, 0.5] },
++  regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [1.0, 1.0, 1.0] },
++  strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.82, 0.88, 0.82] },
++  boss: { hp: 900, scale: 1.6, speed: 3.4, dmg: 38, reach: 2.5, tint: [0.78, 0.66, 0.68] },
+ };
+ // hit boxes in model space (facing +z), zone names match the weapon table
+ const HB = [
+@@ -27,7 +27,9 @@ function shared(mats) {
+   SHARED = {
+     pelvis: box(0.34, 0.22, 0.2), torso: box(0.42, 0.58, 0.24), head: new THREE.SphereGeometry(1, 12, 10), neck: box(0.07, 0.1, 0.07),
+     upperArm: cap(0.055, 0.2), foreArm: cap(0.045, 0.2), thigh: cap(0.075, 0.3), shin: cap(0.06, 0.3), foot: box(0.1, 0.06, 0.26), hand: new THREE.SphereGeometry(1, 8, 6), eye: new THREE.SphereGeometry(0.03, 6, 6), jaw: box(0.1, 0.03, 0.1),
+-    eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pants, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
++    eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pantsMat, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
++    bone: new THREE.MeshStandardMaterial({ color: 0xcfc6a8, roughness: 0.6 }), tooth: new THREE.MeshStandardMaterial({ color: 0xb8ab82, roughness: 0.5 }), hairMat: [0x15110d, 0x3a2a18, 0x6a6a68, 0x0a0a0a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })),
++    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), rib: new THREE.BoxGeometry(0.2, 0.014, 0.012), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), brow: box(0.2, 0.03, 0.05), nose: box(0.03, 0.06, 0.04), tooth1: box(0.012, 0.022, 0.012), strip: box(0.07, 0.2, 0.012),
+   };
+   return SHARED;
+ }
+@@ -36,19 +38,29 @@ export class Zombie {
+   constructor(game) {
+     this.g = game; const S = shared(game.zmats); this.S = S;
+     this.group = new THREE.Group(); this.model = new THREE.Group(); this.group.add(this.model);
+-    this.skin = game.zmats.skin.clone(); const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
++    this.skin = game.zmats.skin[0].clone(); this.shirtMeshes = []; this.pantMeshes = []; const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
+     const piv = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
+-    this.pelvis = piv(this.model, 0, 1.0, 0); M(S.pelvis, S.pants, 0, 0, 0, this.pelvis);
+-    this.torso = piv(this.pelvis, 0, 0.1, 0); M(S.torso, S.cloth, 0, 0.29, 0, this.torso);
+-    this.head = piv(this.torso, 0, 0.62, 0); const hm = M(S.head, this.skin, 0, 0.12, 0, this.head); hm.scale.set(0.1, 0.125, 0.115); M(S.neck, this.skin, 0, 0, 0.02, this.head); M(S.jaw, S.flesh, 0, 0.03, 0.05, this.head);
++    this.pelvis = piv(this.model, 0, 1.0, 0); this.pantMeshes.push(M(S.pelvis, S.pants, 0, 0, 0, this.pelvis));
++    this.torso = piv(this.pelvis, 0, 0.1, 0); this.shirtMeshes.push(M(S.torso, S.cloth, 0, 0.29, 0, this.torso));
++    this.head = piv(this.torso, 0, 0.62, 0); const hm = M(S.head, this.skin, 0, 0.12, 0, this.head); hm.scale.set(0.1, 0.125, 0.115); M(S.neck, this.skin, 0, 0, 0.02, this.head); this.jaw = M(S.jaw, S.flesh, 0, 0.03, 0.05, this.head);
++    M(S.brow, this.skin, 0, 0.17, 0.085, this.head); M(S.nose, this.skin, 0, 0.115, 0.115, this.head);   // brow ridge + nose
++    for (let i = 0; i < 5; i++) M(S.tooth1, S.tooth, -0.032 + i * 0.016, 0.052, 0.095 + (i % 2) * 0.004, this.head);   // teeth
++    this.hair = M(S.head, S.hairMat[0], 0, 0.145, -0.012, this.head); this.hair.scale.set(0.108, 0.1, 0.118); this.hair.castShadow = false;
+     this.eyes = piv(this.head, 0, 0, 0); for (const s of [-1, 1]) M(S.eye, S.eyeMat, 0.05 * s, 0.15, 0.095, this.eyes);
+     this.arm = []; this.fore = []; this.thigh = []; this.shin = [];
+     for (const s of [-1, 1]) {
+-      const ua = piv(this.torso, 0.27 * s, 0.52, 0); M(S.upperArm, S.cloth, 0, 0, 0, ua); const fa = piv(ua, 0, -0.3, 0); M(S.foreArm, this.skin, 0, 0, 0, fa); const h = M(S.hand, this.skin, 0, -0.34, 0, fa); h.scale.set(0.035, 0.045, 0.03);
++      const ua = piv(this.torso, 0.27 * s, 0.52, 0); this.shirtMeshes.push(M(S.upperArm, S.cloth, 0, 0, 0, ua)); const fa = piv(ua, 0, -0.3, 0); M(S.foreArm, this.skin, 0, 0, 0, fa); const h = M(S.hand, this.skin, 0, -0.34, 0, fa); h.scale.set(0.035, 0.045, 0.03);
+       this.arm.push(ua); this.fore.push(fa);
+-      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); M(S.thigh, S.pants, 0, 0, 0, th); const sh = piv(th, 0, -0.45, 0); M(S.shin, S.pants, 0, 0, 0, sh); M(S.foot, S.rubber, 0, -0.46, 0.05, sh);
++      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); this.pantMeshes.push(M(S.thigh, S.pants, 0, 0, 0, th)); const sh = piv(th, 0, -0.45, 0); this.pantMeshes.push(M(S.shin, S.pants, 0, 0, 0, sh)); M(S.foot, S.rubber, 0, -0.46, 0.05, sh);
+       this.thigh.push(th); this.shin.push(sh);
+     }
++    // exposed ribs through a torn shirt, ragged shirt strips, boss spikes
++    this.ribs = new THREE.Group(); this.torso.add(this.ribs); M(S.torso, S.flesh, 0, 0.22, 0.012, this.ribs).scale.set(0.5, 0.45, 1);
++    for (let i = 0; i < 4; i++) M(S.rib, S.bone, 0.0, 0.11 + i * 0.045, 0.128, this.ribs);
++    this.ribs.position.set(0.07, 0, 0.0); this.strips = [];
++    for (let i = 0; i < 4; i++) { const st = M(S.strip, S.cloth, -0.15 + i * 0.1, -0.1, 0.13, this.torso); st.rotation.x = 0.15 + (i % 2) * 0.12; this.strips.push(st); this.shirtMeshes.push(st); }
++    this.spikes = new THREE.Group(); this.torso.add(this.spikes); for (let i = 0; i < 5; i++) { const sp = M(S.spikeGeo, S.spike, (i - 2) * 0.1, 0.55 - Math.abs(i - 2) * 0.03, -0.17, this.spikes); sp.rotation.x = -1.2 - (i % 2) * 0.2; sp.rotation.z = (i - 2) * 0.2; }
++    for (const sx of [-1, 1]) { const sp = M(S.spikeGeo, S.spike, 0.3 * sx, 0.62, 0, this.spikes); sp.rotation.z = -sx * 1.1; sp.scale.set(1.4, 1.2, 1.4); }
+     game.scene.add(this.group); this.group.visible = false; this.state = 'gone'; this.p = { x: 0, y: 0, z: 0 };
+   }
+ 
+@@ -58,9 +70,15 @@ export class Zombie {
+     const sc = T.scale; this.model.scale.set(tier === 'strong' ? 1.32 : sc, tier === 'strong' ? 1.2 : sc, tier === 'strong' ? 1.25 : sc); this.sc = sc;
+     const k = rand(0, 1); this.skin.color.setRGB(T.tint[0] * (0.8 + 0.3 * k), T.tint[1] * (0.85 + 0.2 * k), T.tint[2] * (0.8 + 0.3 * k));
+     this.model.rotation.set(0, 0, 0); this.model.position.set(0, 0, 0); this.head.visible = true; this.model.visible = true; this.eyes.visible = true;
++    // random look: skin tone, shirt, jeans, hair, wounds. Everything is a shared material so this is free.
++    const gm = this.g.zmats, sk = Math.floor(rand(0, gm.skin.length)), sh = Math.floor(rand(0, gm.shirts.length)), pa = Math.floor(rand(0, gm.pants.length));
++    if (this.skin.map !== gm.skin[sk].map) { this.skin.map = gm.skin[sk].map; this.skin.bumpMap = gm.skin[sk].bump; }
++    for (const m of this.shirtMeshes) m.material = gm.shirts[sh]; for (const m of this.pantMeshes) m.material = gm.pants[pa];
++    this.hair.visible = tier !== 'boss' && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss'; this.spikes.visible = tier === 'boss';
++    for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = 0.03 - (Math.random() < 0.3 ? 0.035 : 0);
+     this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
+     this.senseT = rand(0, 0.15); this.sensed = false; this.groanT = rand(2, 6); this.atkCd = 0.5; this.winding = false; this.windT = 0; this.lost = 0; this.invT = 0; this.last = { x, z };
+-    this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
++    this.emerge = 0; this.emergeT = 0; this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
+     this.group.visible = true; this.syncTransform();
+   }
+   get alive() { return this.state !== 'dead' && this.state !== 'gone'; }
+@@ -88,14 +106,14 @@ export class Zombie {
+     g.hud.damageNumber(h.point, h.damage, h.zone === 'head');
+     this.aggro();
+     if (killed) this.die(h);
+-    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.tier === 'boss' && h.damage < 60) && this.state !== 'attack') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
++    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.tier === 'boss' && h.damage < 60) && this.state !== 'attack' && this.state !== 'emerge') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
+     return killed;
+   }
+-  aggro() { if (!this.alive) return; if (this.state !== 'attack' && this.state !== 'flinch') this.state = 'chase'; this.lost = 0; }
++  aggro() { if (!this.alive || this.state === 'emerge') return; if (this.state !== 'attack' && this.state !== 'flinch') this.state = 'chase'; this.lost = 0; }
+   alert(x, z) { if (this.state === 'idle' || this.state === 'patrol' || this.state === 'investigate') { this.state = 'investigate'; this.wander.x = x; this.wander.z = z; this.noiseT = 0; } }
+ 
+   die(h) {
+-    const g = this.g; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
++    const g = this.g; this.sinkFlag = this.state === 'emerge'; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
+     const head = h.zone === 'head' && !h.explosion; g.onKill(this, head);
+     g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'boss' ? 0.7 : 1 });
+     const fwd = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; const dot = h.dir.x * fwd.x + h.dir.z * fwd.z; this.fallDir = dot < 0 ? -1 : 1; this.fallRoll = rand(-0.4, 0.4);
+@@ -135,6 +153,7 @@ export class Zombie {
+     if (this.state === 'gone') return; const g = this.g, P = g.player;
+     this.flinchImmune -= dt; this.last.x = this.p.x; this.last.z = this.p.z; this.walkT = 0;
+     if (this.state === 'dead') return this.updateDead(dt);
++    if (this.state === 'emerge') { this.updateEmerge(dt); return; }
+     if (g.over) { this.animate(dt); return; }
+     this.atkCd -= dt; this.senseT -= dt; this.groanT -= dt;
+     if (this.senseT <= 0) { this.senseT = 0.14; this.sensed = this.senses(); if (this.sensed) { this.lk = this.lk || {}; this.lk.x = P.x; this.lk.z = P.z; } }
+@@ -182,6 +201,29 @@ export class Zombie {
+     this.yaw = c.up ? Math.PI / 2 : -Math.PI / 2; this.walkT = this.speed * 0.6;
+     if (c.t >= 1) { this.climb = null; this.floor = c.up ? 1 : 0; this.p.y = this.floor ? FH : 0; this.p.x = c.up ? s.x1 + 0.9 : s.x0 - 0.9; }
+   }
++  // ---------- climbing out of the ground ----------
++  beginEmerge() {
++    const g = this.g, big = this.tier === 'boss'; this.state = 'emerge'; this.emergeT = 0; this.emergeDur = big ? 4.4 : 2.7; this.emergeDepth = 2.4 * this.sc; this.p.y = -this.emergeDepth; this.floor = 0; this.puffT = 0; this.broke = false;
++    this.eyes.visible = false; this.syncTransform();
++    g.gore.emerge(this.p.x, this.p.z, big ? 2 : 1, false); g.audio.play('dig', { vol: big ? 1 : 0.85, pos: { x: this.p.x, y: 0.4, z: this.p.z }, rate: big ? 0.65 : rand(0.9, 1.15) });
++    if (big) g.shake(1.6, 0.05);
++  }
++  updateEmerge(dt) {
++    const g = this.g, big = this.tier === 'boss'; this.emergeT += dt; const k = clamp(this.emergeT / this.emergeDur, 0, 1);
++    // phase 1 (0 - 25%): the ground heaves and a hand pokes out. phase 2: the ground breaks, the body drags itself up. phase 3: stands.
++    const rise = smoothstep(0.22, 1, k), py = lerp(-this.emergeDepth, 0, rise); this.p.y = k >= 1 ? 0 : py;
++    this.puffT -= dt; if (this.puffT <= 0 && k < 0.95) { this.puffT = big ? 0.16 : 0.22; g.gore.emergeDust(this.p.x + rand(-0.35, 0.35), this.p.z + rand(-0.35, 0.35), big ? 1.6 : 1); }
++    if (!this.broke && k > 0.2) { this.broke = true; g.gore.emerge(this.p.x, this.p.z, big ? 2.4 : 1.4, true); g.audio.play('impact', { vol: 0.8, pos: { x: this.p.x, y: 0.2, z: this.p.z }, rate: 0.55 }); if (big) g.shake(1.2, 0.07); }
++    if (k > 0.45) this.eyes.visible = true;
++    this.walkT = 0; this.animate(dt);
++    // reaching pose, blended out as the zombie gets to its feet
++    const up = 1 - smoothstep(0.35, 0.95, k), wig = Math.sin(this.emergeT * 7) * 0.16;
++    this.arm[0].rotation.set(-2.9 * up + this.arm[0].rotation.x * (1 - up) + wig * up, 0, -0.25 * up + this.arm[0].rotation.z * (1 - up)); this.arm[1].rotation.set(-2.6 * up + this.arm[1].rotation.x * (1 - up) - wig * up, 0, 0.3 * up + this.arm[1].rotation.z * (1 - up));
++    this.torso.rotation.x = lerp(this.torso.rotation.x, 0.95, up * 0.9); this.torso.rotation.z += Math.sin(this.emergeT * 4) * 0.08 * up; this.head.rotation.x = lerp(this.head.rotation.x, -0.7, up * 0.8);
++    for (let i = 0; i < 2; i++) { this.thigh[i].rotation.x = lerp(this.thigh[i].rotation.x, i ? -0.9 : -0.4, up); this.shin[i].rotation.x = lerp(this.shin[i].rotation.x, i ? 1.2 : 0.6, up); }
++    if (k >= 1) { this.p.y = 0; this.state = 'chase'; this.lost = 0; this.lk = { x: g.player.x, z: g.player.z }; this.sensed = true; if (big) g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: 0.5 }); }
++    this.syncTransform();
++  }
+   updateChase(dt) {
+     const g = this.g, P = g.player; if (this.sensed) this.lost = 0; else this.lost += dt;
+     const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z);
+@@ -199,6 +241,7 @@ export class Zombie {
+ 
+   updateDead(dt) {
+     this.deadT += dt; const g = this.g;
++    if (this.sinkFlag) { this.p.y = Math.max(-2.6, this.p.y - 1.1 * dt); if (this.p.y <= -2.5) { this.state = 'gone'; this.group.visible = false; return; } }
+     if (this.gibbed) { if (this.deadT > 0.4) { this.state = 'gone'; this.group.visible = false; } return; }
+     this.fall = Math.min(1, this.fall + dt / 0.65); const k = this.fall, e = k * k; let a = (Math.PI / 2) * e; if (k >= 1) a = Math.PI / 2 + Math.sin(this.deadT * 18) * 0.03 * Math.exp(-(this.deadT - 0.65) * 5);
+     this.model.rotation.x = this.fallDir * a; this.model.rotation.z = this.fallRoll * e; this.model.position.y = 0.16 * e;
+@@ -227,7 +270,7 @@ export class Zombie {
+ }
+ 
+ export class ZombieManager {
+-  constructor(game) { this.g = game; this.list = []; this.spawnT = 2; this.boss = false; for (let i = 0; i < game.quality.maxZombies; i++) this.list.push(new Zombie(game)); }
++  constructor(game) { this.g = game; this.list = []; this.spawnT = 2; this.boss = false; this.bossStarted = false; this.bossT = -1; for (let i = 0; i < game.quality.maxZombies; i++) this.list.push(new Zombie(game)); }
+   get aliveCount() { let n = 0; for (const z of this.list) if (z.alive) n++; return n; }
+   rayAll(ox, oy, oz, dx, dy, dz, maxT, out) {
+     for (const z of this.list) { if (!z.alive) continue; const h = z.rayHit(ox, oy, oz, dx, dy, dz, maxT); if (h) out.push({ t: h.t, zombie: z, zone: h.zone }); }
+@@ -239,17 +282,34 @@ export class ZombieManager {
+     // simple separation
+     for (let i = 0; i < this.list.length; i++) { const a = this.list[i]; if (!a.alive) continue; for (let j = i + 1; j < this.list.length; j++) { const b = this.list[j]; if (!b.alive || a.floor !== b.floor) continue; const dx = b.p.x - a.p.x, dz = b.p.z - a.p.z, d2 = dx * dx + dz * dz; if (d2 < 0.49 && d2 > 1e-6) { const d = Math.sqrt(d2), k = (0.7 - d) * 0.5 / d; a.p.x -= dx * k; a.p.z -= dz * k; b.p.x += dx * k; b.p.z += dz * k; } } }
+   }
+-  reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.spawnT = 2; }
++  reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.bossStarted = false; this.bossT = -1; this.spawnT = 2; }
+   spawner(dt) {
+     const g = this.g, lvl = g.level, maxAlive = Math.min(5 + lvl * 2, g.quality.maxAlive), alive = this.aliveCount;
+-    if (lvl >= 5 && !this.boss) { if (this.spawn('boss')) this.boss = true; return; }
+-    if (lvl < 5 && g.kills + alive >= g.killsNeeded) return; if (alive >= maxAlive) return;
++    // level 5: the boss only comes once every other zombie has been killed, announced by a message and a far-off roar
++    if (lvl >= 5 && this.bossStarted) {
++      if (!this.boss) { this.bossT -= dt; if (this.bossT <= 0) { if (this.spawn('boss')) this.boss = true; else this.bossT = 0.5; } }
++      return;
++    }
++    if (g.kills + alive >= g.killsNeeded) { if (lvl >= 5 && alive === 0) this.startBoss(); return; }
++    if (alive >= maxAlive) return;
+     this.spawnT -= dt; if (this.spawnT > 0) return; this.spawnT = lerp(3.2, 1.3, clamp((lvl - 1) / 4, 0, 1)) * rand(0.8, 1.2);
+     this.spawn(lvl >= 3 && Math.random() < 0.28 ? 'strong' : 'regular');
+   }
++  startBoss() {
++    const g = this.g; this.bossStarted = true; this.bossT = 5.2;
++    g.hud.banner('The unforsaken is coming...', 5, '#9a0c0c', true); g.audio.play('roar', { vol: 0.85, jitter: false, rate: 0.95 }); g.shake(4, 0.03);
++  }
++  // pick a spot anywhere on the walkable map: not close to the player, and (unless it is far away) not in their line of sight
+   spawn(tier) {
+     const g = this.g, pts = g.world.spawn, P = g.player; if (!pts.length) return false; const z = this.list.find((q) => q.state === 'gone'); if (!z) return false;
+-    let best = null, bs = -1; for (let t = 0; t < 8; t++) { const s = pick(pts); const d = Math.hypot(s.x - P.x, s.z - P.z); let sc = d; if (d < 24) sc *= 0.2; if (Math.hypot(s.x - P.x, s.z - P.z) < 60) { const ang = Math.atan2(s.x - P.x, s.z - P.z) - P.yaw; if (Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang))) < 1.2) sc *= 0.5; } if (sc > bs) { bs = sc; best = s; } }
+-    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.alert(P.x, P.z); return true;
++    const minD = tier === 'boss' ? 26 : g.level >= 4 ? 12 : 15; let best = null, bs = -1;
++    for (let t = 0; t < 18; t++) {
++      const c = pick(pts), d = Math.hypot(c.x - P.x, c.z - P.z); if (d < minD) continue; let sc = Math.min(d, 55) * rand(0.6, 1);
++      if (d < 30 && g.world.los(P.x, P.eyeY, P.z, c.x, 1.0, c.z)) sc *= 0.15;          // right in front of the player is allowed only if it is far
++      if (tier === 'boss') sc = d;                                                       // boss: as far away as possible
++      if (sc > bs) { bs = sc; best = c; }
++    }
++    if (!best) best = pick(pts);
++    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.beginEmerge(); return true;
+   }
+ }
+-- 
+2.43.0
+

@@ -100,6 +100,26 @@ export class GameAudio {
     B.buy = this.tones(0.7, [[1568, 0, 1], [2349, 0, 0.5]], 0.18);
     B.level = this.tones(2.4, [[261.6, 0, 1], [329.6, 0.18, 1], [392, 0.36, 1], [523.3, 0.54, 1]], 0.9);
     B.over = this.mk(3, (d, sr, n) => { let ph = 0; const lp = new Biquad(sr).set(0, 400, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; ph += TAU * (90 * Math.exp(-t * 0.6) + 25) / sr; d[i] = (Math.sin(ph) + 0.5 * Math.sin(ph * 1.5) + lp.p(Math.random() * 2 - 1) * 0.3) * Math.exp(-t / 1.6); } });
+    // distant boss roar: a huge detuned growl, heavily low-passed with long echoes so it sounds far away
+    B.roar = this.mk(4.2, (d, sr, n) => {
+      const lp = new Biquad(sr).set(0, 520, 0.8), f1 = new Biquad(sr).set(2, 180, 5), f2 = new Biquad(sr).set(2, 420, 6); let ph = 0, ph2 = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr, env = Math.min(1, t / 0.5) * Math.exp(-Math.max(0, t - 1.4) / 1.1), f0 = 46 + 22 * Math.sin(Math.PI * Math.min(1, t / 2.2)) - 8 * (t / 4.2), trem = 0.65 + 0.35 * Math.sin(TAU * 17 * t + 2 * Math.sin(TAU * 3 * t));
+        ph += TAU * f0 / sr; ph2 += TAU * f0 * 1.51 / sr; const saw = ((ph / TAU) % 1) * 2 - 1, src = saw * 0.7 + Math.sign(Math.sin(ph2)) * 0.25 + (Math.random() * 2 - 1) * 0.35;
+        if (i % 64 === 0) { f1.set(2, 150 + 120 * Math.sin(t * 1.3), 5); f2.set(2, 380 + 200 * Math.sin(t * 0.9 + 1), 6); }
+        d[i] = (lp.p(src) * 0.8 + f1.p(src) * 0.7 + f2.p(src) * 0.4) * env * trem;
+      }
+      this.echo(d, sr, 0.33, 0.42, 4);
+    });
+    // zombie tearing out of the ground: rumble + crumbling dirt + roots snapping
+    B.dig = this.mk(2.6, (d, sr, n) => {
+      const lp = new Biquad(sr).set(0, 260, 0.8), hp = new Biquad(sr).set(1, 700, 0.7); let ph = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr, env = Math.min(1, t / 0.25) * Math.exp(-Math.max(0, t - 1.2) / 0.7); ph += TAU * (38 + 14 * Math.sin(t * 9)) / sr;
+        const crumble = Math.random() < 0.012 + 0.02 * env ? (Math.random() * 2 - 1) * 1.6 : 0;
+        d[i] = (lp.p(Math.random() * 2 - 1) * 1.4 + Math.sin(ph) * 0.8) * env + hp.p(crumble) * 0.9 * Math.exp(-Math.max(0, t - 0.4) / 1.4);
+      }
+    });
     B.ambient = this.mk(12, (d, sr, n) => {
       const lp = new Biquad(sr).set(0, 380, 0.7), lp2 = new Biquad(sr).set(0, 150, 0.7), ov = sr;
       const g = new Float32Array(n + ov);

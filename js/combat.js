@@ -53,7 +53,7 @@ export class Combat {
           res.hit = true; if (killed) res.killed = true; if (h.zone === 'head') res.head = true; scale *= W.keep; pens--;
           if (pens < 0) { end = { x: px, y: py, z: pz }; stop = true; break; } continue;
         }
-        const c = h.c; if (c.barrel) { this.barrelHit(c.barrel, W.damage * scale); }
+        const c = h.c; if (c.barrel) this.barrelHit(c.barrel);
         const surf = c.surf, cosA = -(dx * h.nx + dy * h.ny + dz * h.nz), angle = Math.acos(clamp(cosA, -1, 1)) * 180 / Math.PI;
         g.gore.impact({ x: px, y: py, z: pz }, { x: h.nx, y: h.ny, z: h.nz }, surf, { x: dx, y: dy, z: dz });
         if (angle > 72 && Math.random() < (RICO[surf] || 0)) {
@@ -74,7 +74,7 @@ export class Combat {
     return res;
   }
 
-  barrelHit(b, dmg) { if (b.fuse >= 0 || b.c.dead) return; b.hp -= dmg; if (b.hp <= 0 && b.explosive) b.fuse = 0.05; else if (b.hp <= 0) { /* plain barrel just takes bullets */ } }
+  barrelHit(b) { if (b.fuse >= 0 || b.c.dead) return; b.fuse = 0.06; }   // any bullet sets a barrel off
 
   // ----- grenades & explosions -----
   throwGrenade(pos, vel) {
