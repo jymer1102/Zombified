@@ -100,3 +100,7 @@ footer.legal a { color: #b5aa90; text-decoration: none; } footer.legal a:hover {
 #consent b { color: #fff; font-size: 16px; } #consent a { color: #ff7a60; }
 #consent .row { display: flex; gap: 10px; margin-top: 12px; } #consent button { width: auto; flex: 1; padding: 9px 6px; font-size: 15px; letter-spacing: 1px; }
 #stealth { left: 50%; bottom: 120px; transform: translateX(-50%); font: 20px var(--typed); letter-spacing: 6px; color: #8fd0a0; text-shadow: 0 0 8px #000; opacity: 0.85; }
+
+/* menus taller than the window scroll instead of being cut off (centred when they fit) */
+#menu, #pause, #confirm { justify-content: flex-start; overflow-y: auto; } #menu > h1:first-child, #pause > h2:first-child, #confirm > h2:first-child { margin-top: auto; } #menu > :last-child { margin-bottom: 0; } #pause > :last-child, #confirm > :last-child { margin-bottom: auto; }
+#controls-screen > :last-child { margin-bottom: 30px; }
