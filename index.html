@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zombified</title>
-<meta name="description" content="Zombified: a free browser zombie shooter. Ballistics, blood, gore, flickering night streets. No download.">
+<title>Zombified - free browser zombie shooter | jymer1102 LLC</title>
+<script src="js/guard.js"></script>
+<meta name="description" content="Zombified is a free browser zombie shooter: 25 nights, 6 weapons, bosses, a giant final boss, day and night cycle. No download. By jymer1102 LLC.">
+<link rel="canonical" href="https://zombified.jymer1102.com/">
+<meta property="og:type" content="website"><meta property="og:title" content="Zombified - free browser zombie shooter"><meta property="og:description" content="Survive 25 nights of zombies, bosses and a final titan. Plays in your browser, no download.">
+<meta property="og:url" content="https://zombified.jymer1102.com/"><meta property="og:site_name" content="Zombified"><meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoGame","name":"Zombified","url":"https://zombified.jymer1102.com/","description":"A free single-player zombie shooter that runs in the browser: 25 levels, six weapons, bosses and a day and night cycle.","genre":["Shooter","Horror","Survival"],"playMode":"SinglePlayer","applicationCategory":"Game","operatingSystem":"Any (modern desktop web browser with WebGL)","contentRating":"Mature: graphic violence and gore","publisher":{"@type":"Organization","name":"jymer1102 LLC","email":"dev@jymer1102.com"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <meta name="theme-color" content="#0a0505">
 <link rel="icon" type="image/png" href="images/favicon/favicon.png">
 <link rel="apple-touch-icon" href="images/favicon/favicon.png">
@@ -18,6 +23,8 @@
 } }
 </script>
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js">
+<script src="js/consent.js" defer></script>
+<script src="js/legal.js" defer></script>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -26,41 +33,49 @@
 <div id="hud" class="hidden">
   <div id="darkv"></div><div id="bloodv"></div><div id="pulsev"></div><div id="splats"></div>
   <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
+  <div id="scope"></div><div id="reddot"></div>
   <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
   <div id="numbers"></div><div id="popups"></div>
   <div id="topleft"><div id="level">LEVEL 1</div><div id="kills">KILLS 0 / 10</div></div>
   <div id="score">$ 0</div>
+  <div id="stealth" class="hidden">HIDDEN</div>
+  <canvas id="minimap" width="170" height="170"></canvas>
+  <div id="daybox" class="hidden"><div id="daytitle">DAYBREAK - GET READY</div><div id="daytime">NEXT NIGHT IN 30s</div><button id="skipday" type="button">SKIP DAY</button></div>
   <div id="bl"><div class="cap">HEALTH</div><div id="hp">100</div><div id="stambg"><div id="stam"></div></div></div>
   <div id="rring"><i></i></div>
   <div id="wbar"></div>
   <div id="br"><div id="wname">KNIFE</div><div id="ammo">--</div><div id="gren">GRENADES x2</div></div>
   <div id="prompt"></div>
   <div id="banner"></div>
-  <div id="tip"></div>
 </div>
 
 <!-- Main menu -->
 <div id="menu" class="screen hidden">
-  <h1>ZOMBIFIED</h1><p class="sub">SURVIVE THE NIGHT</p>
+  <h1>ZOMBIFIED</h1><p class="sub">SURVIVE 25 NIGHTS</p>
   <button id="btn-new">NEW GAME</button>
   <button id="btn-cont">CONTINUE</button>
+  <button id="btn-controls">CONTROLS</button>
   <button id="btn-settings">SETTINGS</button>
   <a class="btn" id="btn-dl" href="downloads/Zombified-Unity-Project.zip" download>DOWNLOAD PC EDITION</a>
   <a class="dl" href="download.html">What is the PC edition? Ray tracing + setup guide</a>
-  <div class="controls" id="controls">
-  </div>
   <p class="note" id="quality-note"></p>
   <p class="note">Zombies hear gunshots and sprinting. Crouch in the dark to sneak. Shoot the red barrels.</p>
+  <p class="note warn">Warning: graphic violence, gore and flashing lights. Recommended for ages 17 and up.</p>
+  <footer class="legal"><span>&copy; <span data-year></span> jymer1102 LLC. All rights reserved.</span><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="cookies.html">Cookies</a><a href="licenses.html">Licenses</a><a href="#" data-cookie-settings>Cookie settings</a><a href="mailto:dev@jymer1102.com">dev@jymer1102.com</a></footer>
 </div>
 
-<div id="pause" class="screen hidden"><h2>PAUSED</h2><button id="btn-resume">RESUME</button><button id="btn-settings2">SETTINGS</button><button id="btn-quit">QUIT TO MENU</button></div>
+<div id="confirm" class="screen hidden"><h2>START A NEW GAME?</h2><p class="note big" id="confirm-text"></p><button id="btn-confirm-yes" class="danger">YES - ERASE MY SAVE AND START OVER</button><button id="btn-confirm-no">NO - GO BACK</button></div>
+
+<div id="pause" class="screen hidden"><h2>PAUSED</h2><button id="btn-resume">RESUME</button><button id="btn-controls2">CONTROLS</button><button id="btn-settings2">SETTINGS</button><button id="btn-quit">QUIT TO MENU</button></div>
+
+<div id="controls-screen" class="screen hidden"><h2>CONTROLS</h2><div id="controls-list"></div><button id="btn-controls-keys" class="small">CHANGE KEYS (SETTINGS)</button><button id="btn-controls-back">BACK</button></div>
 
 <div id="settings" class="screen hidden"><h2>SETTINGS</h2>
   <label>Volume <input id="s-vol" type="range" min="0" max="1" step="0.01"></label>
   <label>Mouse sensitivity <input id="s-sens" type="range" min="0.5" max="5" step="0.1"></label>
   <label>Brightness <input id="s-bright" type="range" min="0.5" max="2.5" step="0.05"></label>
   <label>Graphics <select id="s-quality"><option value="auto">Auto</option><option value="low">Low (school PCs)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-  <label class="row"><input id="s-fs" type="checkbox"> Fullscreen on play (lets Ctrl+W work)</label>
+  <label class="row"><input id="s-fs" type="checkbox"> Fullscreen on play (keeps Ctrl+W from closing the tab)</label>
   <h3>KEYBINDS</h3><p class="note">Click a box, then press a key or mouse button. <b>Backspace</b> clears it, <b>Esc</b> cancels. Every action has two slots.</p>
   <div id="keybinds"></div><button id="btn-keyreset" class="small">RESET KEYBINDS</button>
   <button id="btn-back">BACK</button>

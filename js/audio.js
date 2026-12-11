@@ -88,7 +88,30 @@ export class GameAudio {
     B.zattack = this.voice(0.7, 120, 85, 1.2, 1.2, 0.6, 91); B.zdeath = this.voice(1.4, 110, 40, 0.9, 0.85, 0.3, 17);
     B.flesh = [0, 1, 2].map(() => this.noiseHit(0.28, 1100, 0.05, true));
     B.impact = this.noiseHit(0.2, 2500, 0.035, false); B.impactWood = this.noiseHit(0.2, 1400, 0.04, false);
-    B.ricochet = this.mk(0.55, (d, sr, n) => { let p1 = 0, p2 = 0; for (let i = 0; i < n; i++) { const t = i / sr, f = 3600 * Math.exp(-t * 2.2) + 900; p1 += TAU * f / sr; p2 += TAU * f * 1.51 / sr; d[i] = (Math.sin(p1) + 0.4 * Math.sin(p2)) * Math.exp(-t / 0.18) * 0.6 + (Math.random() * 2 - 1) * Math.exp(-t / 0.01); } });
+    // metal being hit (replaces the old ricochet whine: bullets no longer ricochet)
+    B.clank = this.mk(0.4, (d, sr, n) => { for (let i = 0; i < n; i++) { const t = i / sr; d[i] = (Math.sin(TAU * 1250 * t) * 0.5 + Math.sin(TAU * 1930 * t) * 0.35 + Math.sin(TAU * 3170 * t) * 0.2) * Math.exp(-t / 0.07) + (Math.random() * 2 - 1) * Math.exp(-t / 0.004); } });
+    B.shotgun = this.mk(1.3, (d, sr, n) => {
+      const body = new Biquad(sr).set(0, 1500, 0.8), tail = new Biquad(sr).set(0, 700, 0.7), hp = new Biquad(sr).set(1, 80, 0.7); let ph = 0;
+      for (let i = 0; i < n; i++) { const t = i / sr, nz = Math.random() * 2 - 1; ph += TAU * (36 + 95 * Math.exp(-t * 18)) / sr; d[i] = hp.p(nz * Math.exp(-t / 0.008) * 1.1 + body.p(nz) * Math.exp(-t / 0.11) * 1.2 + Math.sin(ph) * Math.exp(-t / 0.14) * 1.1 + tail.p(Math.random() * 2 - 1) * Math.exp(-t / 0.42) * 0.35); }
+      this.echo(d, sr, 0.1, 0.35, 3);
+    });
+    B.sniper = this.mk(2.0, (d, sr, n) => {
+      const body = new Biquad(sr).set(0, 3400, 0.8), tail = new Biquad(sr).set(0, 600, 0.7), hp = new Biquad(sr).set(1, 60, 0.7); let ph = 0;
+      for (let i = 0; i < n; i++) { const t = i / sr, nz = Math.random() * 2 - 1; ph += TAU * (30 + 70 * Math.exp(-t * 14)) / sr; d[i] = hp.p(nz * Math.exp(-t / 0.004) * 1.2 + body.p(nz) * Math.exp(-t / 0.05) + Math.sin(ph) * Math.exp(-t / 0.2) * 1.2 + tail.p(Math.random() * 2 - 1) * Math.exp(-t / 0.7) * 0.3); }
+      this.echo(d, sr, 0.22, 0.45, 4);
+    });
+    B.rpg = this.mk(2.2, (d, sr, n) => {
+      const bp = new Biquad(sr), lp = new Biquad(sr).set(0, 500, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; if (i % 64 === 0) bp.set(2, 400 + 2600 * Math.exp(-t * 3), 0.9); const nz = Math.random() * 2 - 1; d[i] = bp.p(nz) * Math.min(1, t * 40) * Math.exp(-t / 0.55) * 1.4 + lp.p(nz) * Math.exp(-t / 0.3) + Math.sin(TAU * 55 * t) * Math.exp(-t / 0.12) * 0.9; }
+    });
+    B.minigun = this.mk(0.3, (d, sr, n) => { const body = new Biquad(sr).set(0, 1900, 0.8), hp = new Biquad(sr).set(1, 90, 0.7); for (let i = 0; i < n; i++) { const t = i / sr, nz = Math.random() * 2 - 1; d[i] = hp.p(nz * Math.exp(-t / 0.006) + body.p(nz) * Math.exp(-t / 0.05) * 0.9 + Math.sin(TAU * (70 + 60 * Math.exp(-t * 30)) * t) * Math.exp(-t / 0.05)); } });
+    B.spin = this.mk(0.7, (d, sr, n) => { const bp = new Biquad(sr); for (let i = 0; i < n; i++) { const t = i / sr; if (i % 64 === 0) bp.set(2, 180 + 700 * t / 0.7, 3); d[i] = (bp.p(Math.random() * 2 - 1) * 2.2 + Math.sin(TAU * (60 + 260 * t) * t) * 0.35) * Math.min(1, t * 6) * (1 - 0.3 * t); } });
+    B.hiss = this.mk(1.4, (d, sr, n) => { const hp = new Biquad(sr).set(1, 2800, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; d[i] = hp.p(Math.random() * 2 - 1) * Math.min(1, t * 20) * Math.exp(-t / 1.2) * 0.8; } });
+    B.crash = this.mk(1.3, (d, sr, n) => { const lp = new Biquad(sr).set(0, 900, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; d[i] = lp.p(Math.random() * 2 - 1) * Math.exp(-t / 0.18) * 1.3 + Math.sin(TAU * 62 * t) * Math.exp(-t / 0.2) + (Math.sin(TAU * 740 * t) + Math.sin(TAU * 1180 * t) * 0.7) * Math.exp(-t / 0.12) * 0.35 * (Math.random() > 0.5 ? 1 : 0.4); } });
+    B.smash = this.mk(1.0, (d, sr, n) => { const lp = new Biquad(sr).set(0, 700, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; d[i] = Math.sin(TAU * (52 - 20 * t) * t) * Math.exp(-t / 0.22) * 1.5 + lp.p(Math.random() * 2 - 1) * Math.exp(-t / 0.1) * 1.2; } });
+    B.rumble = this.mk(1.1, (d, sr, n) => { const lp = new Biquad(sr).set(0, 160, 0.7); for (let i = 0; i < n; i++) { const t = i / sr; d[i] = (lp.p(Math.random() * 2 - 1) * 3 + Math.sin(TAU * 48 * t) * 0.6) * Math.sin(Math.PI * t / 1.1); } });
+    B.rip = this.mk(2.6, (d, sr, n) => { const lp = new Biquad(sr).set(0, 300, 0.7), bp = new Biquad(sr).set(2, 1100, 0.8); for (let i = 0; i < n; i++) { const t = i / sr, nz = Math.random() * 2 - 1; d[i] = lp.p(nz) * 3 * Math.exp(-t / 0.9) + bp.p(nz) * (Math.random() > 0.93 ? 1.8 : 0.3) * Math.exp(-t / 0.6) + Math.sin(TAU * (45 - 10 * t) * t) * Math.exp(-t / 0.5) * 1.4; } });
+    B.whoosh = this.mk(0.9, (d, sr, n) => { const bp = new Biquad(sr); for (let i = 0; i < n; i++) { const t = i / sr; if (i % 64 === 0) bp.set(2, 300 + 1800 * Math.sin(Math.PI * t / 0.9), 0.8); d[i] = bp.p(Math.random() * 2 - 1) * Math.sin(Math.PI * t / 0.9) * 1.4; } });
+    B.pump = this.clicks(0.5, [[0.03, 800], [0.2, 1500]]); B.bolt = this.clicks(0.6, [[0.05, 1100], [0.22, 2000], [0.4, 1500]]);
     B.shell = this.mk(0.5, (d, sr, n) => { [[0, 1], [0.09, 0.5], [0.16, 0.25]].forEach(([s, a]) => { for (let i = Math.floor(s * sr); i < n; i++) { const t = i / sr - s; d[i] += a * (Math.sin(TAU * 3300 * t) + 0.6 * Math.sin(TAU * 5100 * t) + 0.3 * Math.sin(TAU * 7200 * t)) * Math.exp(-t / 0.03); } }); });
     B.reload = this.clicks(1.1, [[0.05, 1800], [0.45, 900], [0.62, 2600], [0.95, 1400]]);
     B.click = this.clicks(0.1, [[0.005, 3000]]);

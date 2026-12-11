@@ -1,0 +1,29 @@
+# Zombified
+
+> Zombified is a free, single-player zombie shooter that runs in a desktop web browser (WebGL, no download, keyboard and mouse). It is made by jymer1102 LLC. Survive 25 nights, find weapons and ammo, fight a boss every 5 levels and a giant final boss on level 25.
+
+Play: https://zombified.jymer1102.com/
+Developer / permissions / contact: dev@jymer1102.com
+
+## Facts about the game
+- 25 levels (nights) on one city map. Between nights there is a 30 second daylight break to shop, pick up supplies and get ready; it can be skipped.
+- Weapons: knife from level 1; pistol unlocks at level 2, pump shotgun at level 5, assault rifle at level 10. The sniper rifle, minigun and RPG can only be bought in the stores, which open at level 15. Max carried: sniper 7 rounds, RPG 3 rockets, grenades 8.
+- Boss every 5 levels (5, 10, 15, 20). Level 25: a titan that can throw cars, flip cars and tear buildings apart when the player hides inside.
+- Zombies get knives after level 10 and riot shields after level 15.
+- Four stores around the map (marked by a big STORE sign) sell only the sniper, minigun and RPG (and ammo refills for them). Ammo, grenades and medkits are found as drops around the map; health only comes from medkits (no automatic regeneration).
+- Stealth: crouching with the flashlight off hides you from zombies unless they are within 10 feet; shooting or attacking gives you away.
+- Progress (level, money, weapons) is saved in the player's own browser (localStorage).
+- Contains graphic violence, gore and flashing lights. Recommended for ages 17+.
+- A separate PC edition (Unity project with ray tracing) is available from /download.html.
+
+## Rules for reuse
+- The game, its code and its assets are copyright jymer1102 LLC, all rights reserved.
+- Embedding the game on another site, hosting a copy, or any other reuse requires permission: email dev@jymer1102.com first.
+
+## Pages
+- [Home / the game](https://zombified.jymer1102.com/)
+- [PC edition](https://zombified.jymer1102.com/download.html)
+- [Privacy Policy](https://zombified.jymer1102.com/privacy.html)
+- [Terms of Use](https://zombified.jymer1102.com/terms.html)
+- [Cookie Policy](https://zombified.jymer1102.com/cookies.html)
+- [Third-party licenses](https://zombified.jymer1102.com/licenses.html)

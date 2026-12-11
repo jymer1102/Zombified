@@ -263,6 +263,30 @@ export function signCanvas(title, line2, color = '#c01818') {
   g.fillStyle = '#e8e6dc'; g.font = 'bold 60px sans-serif'; g.textAlign = 'center'; g.fillText(title, 256, 110);
   g.fillStyle = color; g.font = 'bold 54px sans-serif'; g.fillText(line2, 256, 190); return c;
 }
+
+// ---- stores ----
+/** Price plaque under an item on a store board. state: 'buy' | 'locked' | 'full' */
+export function plaqueCanvas(name, price, rarityCss, state = 'buy', note = '') {
+  const [c, g] = canvas(256, 160);
+  g.fillStyle = '#0b0d0a'; g.fillRect(0, 0, 256, 160); g.fillStyle = rarityCss; g.fillRect(0, 0, 256, 10); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 4; g.strokeRect(4, 4, 248, 152);
+  g.textAlign = 'center'; g.fillStyle = '#ece8da'; g.font = 'bold 30px Impact, sans-serif'; g.fillText(name, 128, 50);
+  if (state === 'locked') { g.fillStyle = '#ff5a40'; g.font = 'bold 38px Impact, sans-serif'; g.fillText('LOCKED', 128, 100); g.font = 'bold 24px sans-serif'; g.fillStyle = '#c9c4b0'; g.fillText(note, 128, 138); }
+  else { if (state === 'full') { g.fillStyle = '#9fe08a'; g.font = 'bold 40px Impact, sans-serif'; g.fillText('AMMO', 128, 92); g.fillText('FULL', 128, 128); } else { g.fillStyle = '#ffd24a'; g.font = 'bold ' + (String(price).length > 5 ? 46 : 58) + 'px Impact, sans-serif'; g.fillText('$' + price, 128, 108); } g.font = 'bold 24px sans-serif'; g.fillStyle = '#9fe08a'; if (state !== 'full') g.fillText(note || '[E]  BUY', 128, 146); }
+  return c;
+}
+/** The big lit sign on top of every store */
+export function billboardCanvas(text = 'STORE') {
+  const [c, g] = canvas(1024, 256);
+  g.fillStyle = '#090607'; g.fillRect(0, 0, 1024, 256);
+  g.lineWidth = 12; g.strokeStyle = '#ff3a2a'; g.shadowColor = '#ff2a1a'; g.shadowBlur = 24; g.strokeRect(14, 14, 996, 228); g.shadowBlur = 0;
+  g.textAlign = 'center'; let fs = 190; g.font = 'bold ' + fs + 'px Impact, sans-serif'; while (g.measureText(text).width > 840 && fs > 60) { fs -= 6; g.font = 'bold ' + fs + 'px Impact, sans-serif'; } g.shadowColor = '#ffb040'; g.shadowBlur = 36; g.fillStyle = '#ffe9a8'; g.fillText(text, 512, 128 + fs * 0.34); g.shadowBlur = 0;
+  g.fillStyle = '#ffcf5a'; for (const x of [78, 946]) { g.beginPath(); g.arc(x, 128, 22, 0, 6.3); g.fill(); }
+  return c;
+}
+export function medCanvas() {
+  const [c, g] = canvas(256, 128); g.fillStyle = '#e8e8e2'; g.fillRect(0, 0, 256, 128); g.fillStyle = '#d01818'; g.fillRect(104, 20, 48, 88); g.fillRect(84, 40, 88, 48);
+  g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 122); return c;
+}
 export function skyCanvas() {
   const [c, g] = canvas(512, 512); const gr = g.createLinearGradient(0, 0, 0, 512);
   gr.addColorStop(0, '#02030a'); gr.addColorStop(0.55, '#0a1020'); gr.addColorStop(0.85, '#16202f'); gr.addColorStop(1, '#1d2430'); g.fillStyle = gr; g.fillRect(0, 0, 512, 512);

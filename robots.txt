@@ -1,0 +1,7 @@
+# Zombified - https://zombified.jymer1102.com/
+# Crawlers and AI assistants may read the public pages. Embedding or reusing the game itself needs written permission: dev@jymer1102.com
+User-agent: *
+Allow: /
+Disallow: /downloads/
+
+Sitemap: https://zombified.jymer1102.com/sitemap.xml

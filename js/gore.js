@@ -56,7 +56,7 @@ class Particles {
     const o = this.o, u = this.mat.uniforms, M = cam.matrixWorld.elements; u.camRight.value.set(M[0], M[1], M[2]); u.camUp.value.set(M[4], M[5], M[6]);
     let n = 0; const drag = Math.exp(-(o.drag || 0) * dt);
     for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) continue; this.life[i] -= dt; const k = i * 3;
+      if (this.life[i] <= 0) continue; this.life[i] -= (o.dtMax ? Math.min(dt, o.dtMax) : dt); const k = i * 3;
       if (this.life[i] <= 0) continue;
       this._px = this.pos[k]; this._py = this.pos[k + 1]; this._pz = this.pos[k + 2];
       this.vel[k + 1] -= (o.gravity || 0) * dt; if (drag !== 1) { this.vel[k] *= drag; this.vel[k + 1] *= drag; this.vel[k + 2] *= drag; }
@@ -117,7 +117,7 @@ export class Gore {
     this.smoke = mk({ max: Math.floor(400 * P), texture: S.puff, color: 0x3c3c40, alpha: 0.65, grow: 4, fadePow: 1.2, drag: 1.2, gravity: -0.8, spin: 0.3 });
     this.sparks = mk({ max: Math.floor(900 * P), texture: S.soft, color: 0xffa040, additive: true, gravity: 9, stretch: 0.03, collide: true, bounce: 0.4, fadePow: 0.7 });
     this.splinters = mk({ max: Math.floor(300 * P), texture: S.soft, color: 0x5a3a1a, gravity: 10, stretch: 0.04, collide: true, bounce: 0.3 });
-    this.flash = mk({ max: 40, texture: S.star, color: 0xffd9a0, additive: true, fadePow: 1.5, spin: 2 });
+    this.flash = mk({ max: 80, dtMax: 1 / 60, texture: S.star, color: 0xffd9a0, additive: true, fadePow: 1.5, spin: 2 });
     this.fire = mk({ max: Math.floor(200 * P), texture: S.puff, color: 0xff7a22, additive: true, alpha: 1.3, grow: 3, gravity: -2, drag: 1.5, fadePow: 1.1, spin: 1 });
     this.rubble = mk({ max: Math.floor(320 * P), texture: S.soft, color: 0x5a554c, gravity: 12, stretch: 0.012, collide: true, bounce: 0.35, fadePow: 0.8 });
     this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire, this.rubble];
@@ -178,7 +178,7 @@ export class Gore {
     if (surf === 'metal') { this.sparks.burst(p.x, p.y, p.z, refl, 14, 3, 11, 28, 0.015, 0.03, 0.2, 0.5); this.flash.burst(p.x + n.x * 0.03, p.y + n.y * 0.03, p.z + n.z * 0.03, nn, 1, 0, 0, 0, 0.14, 0.2, 0.05, 0.07); this.bulletHole(p, n, 0.07); }
     else if (surf === 'wood') { this.splinters.burst(p.x, p.y, p.z, nn.clone().lerp(refl, 0.4), 10, 1.5, 6, 40, 0.012, 0.03, 0.4, 0.9); this.dust.burst(p.x, p.y, p.z, nn, 2, 0.2, 1, 30, 0.12, 0.25, 0.5, 1); this.bulletHole(p, n, 0.09); }
     else { this.dust.burst(p.x, p.y, p.z, nn, 5, 0.4, 2, 35, 0.15, 0.35, 0.6, 1.2); this.sparks.burst(p.x, p.y, p.z, refl, 4, 2, 6, 40, 0.01, 0.02, 0.15, 0.4); this.splinters.burst(p.x, p.y, p.z, nn, 4, 1, 4, 55, 0.01, 0.02, 0.4, 0.8); this.bulletHole(p, n, 0.11); }
-    if (this.audio) this.audio.play(surf === 'metal' ? 'ricochet' : surf === 'wood' ? 'impactWood' : 'impact', { vol: surf === 'metal' ? 0.35 : 0.5, pos: p, minGap: 0.03 });
+    if (this.audio) this.audio.play(surf === 'metal' ? 'clank' : surf === 'wood' ? 'impactWood' : 'impact', { vol: surf === 'metal' ? 0.35 : 0.5, pos: p, minGap: 0.03 });
   }
   // a zombie tearing out of the ground: cracked earth decal, dirt cloud, flying rubble
   emerge(x, z, k = 1, burst = false) {

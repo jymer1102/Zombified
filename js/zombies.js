@@ -2,22 +2,19 @@
 import * as THREE from 'three';
 import { rand, pick, clamp, lerp, smooth as smoothstep, TAU, DEG } from './util.js';
 import { rayBox, FH } from './world.js';
+import { bossHp, isBossLevel, isTitanLevel, KNIFE_FROM, SHIELD_FROM, MAX_LEVEL } from './config.js';
 
 const TIERS = {
   regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [1.0, 1.0, 1.0] },
   strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.82, 0.88, 0.82] },
-  boss: { hp: 900, scale: 1.6, speed: 3.4, dmg: 38, reach: 2.5, tint: [0.78, 0.66, 0.68] },
+  boss: { hp: 3600, scale: 1.7, speed: 3.2, dmg: 38, reach: 3.0, tint: [0.78, 0.66, 0.68] },     // a boss takes at least 3 full assault-rifle magazines
+  titan: { hp: 9000, scale: 3.6, speed: 1.9, dmg: 45, reach: 6.2, tint: [0.7, 0.58, 0.6] },        // the level 25 boss: slow, huge, every hit takes 45
 };
-// hit boxes in model space (facing +z), zone names match the weapon table
-const HB = [
-  { zone: 'torso', x0: -0.23, x1: 0.23, y0: 1.08, y1: 1.7, z0: -0.15, z1: 0.15 },
-  { zone: 'torso', x0: -0.19, x1: 0.19, y0: 0.87, y1: 1.13, z0: -0.12, z1: 0.12 },
-  { zone: 'arm', x0: -0.36, x1: -0.19, y0: 1.38, y1: 1.7, z0: -0.1, z1: 0.7 },
-  { zone: 'arm', x0: 0.19, x1: 0.36, y0: 1.38, y1: 1.7, z0: -0.1, z1: 0.7 },
-  { zone: 'leg', x0: -0.2, x1: -0.01, y0: 0, y1: 0.9, z0: -0.12, z1: 0.14 },
-  { zone: 'leg', x0: 0.01, x1: 0.2, y0: 0, y1: 0.9, z0: -0.12, z1: 0.14 },
-];
-const HEAD = { x: 0, y: 1.84, z: 0, r: 0.15 };
+// Hit boxes are attached to the animated skeleton (head, torso, every arm and leg segment), in the local space of each bone, so they follow the model exactly
+// whether it is walking, leaning into an attack or lying on the ground. Zone names match the weapon table.
+const bone = (o, zone, c, h) => ({ o, zone, b: { x0: c[0] - h[0], x1: c[0] + h[0], y0: c[1] - h[1], y1: c[1] + h[1], z0: c[2] - h[2], z1: c[2] + h[2] } });
+const _o = new THREE.Vector3(), _p = new THREE.Vector3();
+const STEALTH_RANGE = 3.05;   // 10 feet
 
 let SHARED = null;
 function shared(mats) {
@@ -29,7 +26,7 @@ function shared(mats) {
     upperArm: cap(0.055, 0.2), foreArm: cap(0.045, 0.2), thigh: cap(0.075, 0.3), shin: cap(0.06, 0.3), foot: box(0.1, 0.06, 0.26), hand: new THREE.SphereGeometry(1, 8, 6), eye: new THREE.SphereGeometry(0.03, 6, 6), jaw: box(0.1, 0.03, 0.1),
     eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pantsMat, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
     bone: new THREE.MeshStandardMaterial({ color: 0xcfc6a8, roughness: 0.6 }), tooth: new THREE.MeshStandardMaterial({ color: 0xb8ab82, roughness: 0.5 }), hairMat: [0x15110d, 0x3a2a18, 0x6a6a68, 0x0a0a0a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })),
-    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), rib: new THREE.BoxGeometry(0.2, 0.014, 0.012), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), brow: box(0.2, 0.03, 0.05), nose: box(0.03, 0.06, 0.04), tooth1: box(0.012, 0.022, 0.012), strip: box(0.07, 0.2, 0.012),
+    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), steel: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.25, metalness: 0.95 }), grip: new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.8 }), riot: new THREE.MeshStandardMaterial({ color: 0x2c3c4c, roughness: 0.35, metalness: 0.55 }), riotGlass: new THREE.MeshStandardMaterial({ color: 0x8fb4c8, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.55 }), rib: new THREE.BoxGeometry(0.2, 0.014, 0.012), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), brow: box(0.2, 0.03, 0.05), nose: box(0.03, 0.06, 0.04), tooth1: box(0.012, 0.022, 0.012), strip: box(0.07, 0.2, 0.012),
   };
   return SHARED;
 }
@@ -61,12 +58,30 @@ export class Zombie {
     for (let i = 0; i < 4; i++) { const st = M(S.strip, S.cloth, -0.15 + i * 0.1, -0.1, 0.13, this.torso); st.rotation.x = 0.15 + (i % 2) * 0.12; this.strips.push(st); this.shirtMeshes.push(st); }
     this.spikes = new THREE.Group(); this.torso.add(this.spikes); for (let i = 0; i < 5; i++) { const sp = M(S.spikeGeo, S.spike, (i - 2) * 0.1, 0.55 - Math.abs(i - 2) * 0.03, -0.17, this.spikes); sp.rotation.x = -1.2 - (i % 2) * 0.2; sp.rotation.z = (i - 2) * 0.2; }
     for (const sx of [-1, 1]) { const sp = M(S.spikeGeo, S.spike, 0.3 * sx, 0.62, 0, this.spikes); sp.rotation.z = -sx * 1.1; sp.scale.set(1.4, 1.2, 1.4); }
+    // mutations (later levels): a knife in the right hand, a riot shield strapped in front of the chest
+    this.knifeMesh = new THREE.Group(); { const hd = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.035), S.grip), gd = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.09), S.steel), bl = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.25, 0.05), S.steel); hd.position.y = -0.4; gd.position.y = -0.46; bl.position.y = -0.6; for (const m of [hd, gd, bl]) { m.castShadow = true; this.knifeMesh.add(m); } }
+    this.fore[1].add(this.knifeMesh); this.knifeMesh.visible = false;
+    this.shieldMesh = new THREE.Group(); { const pl = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.82, 0.045), S.riot), wn = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.05), S.riotGlass), bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.04, 0.06), S.steel); wn.position.y = 0.22; bar.position.y = -0.2; for (const m of [pl, wn, bar]) { m.castShadow = true; this.shieldMesh.add(m); } this.shieldMesh.position.set(-0.1, 0.24, 0.3); this.torso.add(this.shieldMesh); this.shieldMesh.visible = false; }
+    this.parts = [bone(this.head, 'head', [0, 0.13, 0.01], [0.16, 0.16, 0.16]), bone(this.torso, 'torso', [0, 0.29, 0], [0.25, 0.32, 0.16]), bone(this.pelvis, 'torso', [0, 0, 0], [0.19, 0.13, 0.13]), bone(this.torso, 'shield', [-0.1, 0.24, 0.3], [0.31, 0.42, 0.04])];
+    for (let i = 0; i < 2; i++) this.parts.push(bone(this.arm[i], 'arm', [0, -0.16, 0], [0.085, 0.18, 0.085]), bone(this.fore[i], 'arm', [0, -0.2, 0], [0.075, 0.24, 0.075]), bone(this.thigh[i], 'leg', [0, -0.22, 0], [0.105, 0.24, 0.105]), bone(this.shin[i], 'leg', [0, -0.24, 0.02], [0.09, 0.27, 0.13]));
+    this.inv = this.parts.map(() => new THREE.Matrix4()); this.invTick = -1;
     game.scene.add(this.group); this.group.visible = false; this.state = 'gone'; this.p = { x: 0, y: 0, z: 0 };
+  }
+  get big() { return this.tier === 'boss' || this.tier === 'titan'; }
+  /** mutations: knife (hits harder, faster) and shield (soaks frontal bullets) */
+  equip(knife, shield) {
+    this.knife = knife; this.knifeMesh.visible = knife; this.shieldHp = shield ? 220 : 0; this.shieldMesh.visible = shield;
+    if (knife) { this.dmg = Math.round(this.T.dmg * 1.35); this.reach = this.T.reach + 0.15; }
+  }
+  hitShield(dmg, pt, nrm) {
+    const g = this.g; if (this.shieldHp <= 0) return; this.shieldHp -= dmg; this.aggro();
+    g.gore.sparks.burst(pt.x, pt.y, pt.z, new THREE.Vector3(nrm.x, nrm.y, nrm.z), 8, 3, 9, 40, 0.012, 0.025, 0.2, 0.45); g.audio.play('clank', { vol: 0.8, pos: pt });
+    if (this.shieldHp <= 0) { this.shieldMesh.visible = false; const wp = new THREE.Vector3(); this.shieldMesh.getWorldPosition(wp); g.gore.rubble.burst(wp.x, wp.y, wp.z, new THREE.Vector3(0, 1, 0), 10, 2, 6, 80, 0.03, 0.07, 0.8, 1.4); g.audio.play('clank', { vol: 1, pos: pt, rate: 0.6 }); }
   }
 
   reset(tier, x, z) {
-    const T = TIERS[tier]; this.tier = tier; this.T = T; this.hp = this.maxhp = T.hp; this.state = 'idle'; this.p.x = x; this.p.z = z; this.p.y = 0; this.floor = 0; this.climb = null;
-    this.yaw = rand(0, TAU); this.speed = T.speed * rand(0.88, 1.18) * (1 + 0.04 * (this.g.level - 1)); this.dmg = T.dmg; this.reach = T.reach;
+    const T = TIERS[tier], lv = this.g.level; this.tier = tier; this.T = T; this.hp = this.maxhp = tier === 'boss' ? bossHp(lv) : tier === 'titan' ? bossHp(MAX_LEVEL) : Math.round(T.hp * (1 + 0.02 * (lv - 1))); this.state = 'idle'; this.p.x = x; this.p.z = z; this.p.y = 0; this.floor = 0; this.climb = null;
+    this.yaw = rand(0, TAU); this.speed = T.speed * (this.tier === 'titan' ? 1 : rand(0.88, 1.18) * (1 + Math.min(0.5, 0.022 * (lv - 1)))); this.dmg = T.dmg; this.reach = T.reach; this.knife = false; this.shieldHp = 0; this.knifeMesh.visible = false; this.shieldMesh.visible = false; this.smashing = false; this.smashT = 0; this.carCd = 5; this.grab = null; this.ripT = 0; this.stuckT = 0; this.carClimb = null; this.carChk = rand(0, 0.3);
     const sc = T.scale; this.model.scale.set(tier === 'strong' ? 1.32 : sc, tier === 'strong' ? 1.2 : sc, tier === 'strong' ? 1.25 : sc); this.sc = sc;
     const k = rand(0, 1); this.skin.color.setRGB(T.tint[0] * (0.8 + 0.3 * k), T.tint[1] * (0.85 + 0.2 * k), T.tint[2] * (0.8 + 0.3 * k));
     this.model.rotation.set(0, 0, 0); this.model.position.set(0, 0, 0); this.head.visible = true; this.model.visible = true; this.eyes.visible = true;
@@ -74,7 +89,7 @@ export class Zombie {
     const gm = this.g.zmats, sk = Math.floor(rand(0, gm.skin.length)), sh = Math.floor(rand(0, gm.shirts.length)), pa = Math.floor(rand(0, gm.pants.length));
     if (this.skin.map !== gm.skin[sk].map) { this.skin.map = gm.skin[sk].map; this.skin.bumpMap = gm.skin[sk].bump; }
     for (const m of this.shirtMeshes) m.material = gm.shirts[sh]; for (const m of this.pantMeshes) m.material = gm.pants[pa];
-    this.hair.visible = tier !== 'boss' && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss'; this.spikes.visible = tier === 'boss';
+    this.hair.visible = !(tier === 'boss' || tier === 'titan') && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss' || tier === 'titan'; this.spikes.visible = tier === 'boss' || tier === 'titan';
     for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = 0.03 - (Math.random() < 0.3 ? 0.035 : 0);
     this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
     this.senseT = rand(0, 0.15); this.sensed = false; this.groanT = rand(2, 6); this.atkCd = 0.5; this.winding = false; this.windT = 0; this.lost = 0; this.invT = 0; this.last = { x, z };
@@ -87,16 +102,22 @@ export class Zombie {
   // ---------- hit detection (ray in world space) ----------
   rayHit(ox, oy, oz, dx, dy, dz, maxT) {
     if (this.state === 'gone') return null;
-    const s = this.model.scale, c = Math.cos(-this.yaw), si = Math.sin(-this.yaw);
-    let lx = ox - this.p.x, ly = oy - this.p.y, lz = oz - this.p.z; const rx = lx * c + lz * si, rz = -lx * si + lz * c, rdx = dx * c + dz * si, rdz = -dx * si + dz * c;
-    const sx = 1 / s.x, sy = 1 / s.y, sz = 1 / s.z; const O = [rx * sx, ly * sy, rz * sz]; const Dv = [rdx * sx, dy * sy, rdz * sz]; const dl = Math.hypot(Dv[0], Dv[1], Dv[2]) || 1; const D = [Dv[0] / dl, Dv[1] / dl, Dv[2] / dl];
-    let best = null, bz = '';
-    for (const b of HB) { const h = rayBox(O[0], O[1], O[2], D[0], D[1], D[2], b); if (h && (best === null || h.t < best)) { best = h.t; bz = b.zone; } }
-    if (this.head.visible) {   // head sphere
-      const mx = O[0] - HEAD.x, my = O[1] - HEAD.y, mz = O[2] - HEAD.z, bq = mx * D[0] + my * D[1] + mz * D[2], cq = mx * mx + my * my + mz * mz - HEAD.r * HEAD.r, disc = bq * bq - cq;
-      if (disc >= 0) { const t = -bq - Math.sqrt(disc); if (t >= 0 && (best === null || t < best)) { best = t; bz = 'head'; } }
+    // quick reject: the ray must pass near this zombie at all
+    const R = 1.7 * this.sc, cx = this.p.x - ox, cy = this.p.y + 0.95 * this.sc - oy, cz = this.p.z - oz, tp = clamp(cx * dx + cy * dy + cz * dz, 0, maxT), qx = cx - dx * tp, qy = cy - dy * tp, qz = cz - dz * tp;
+    if (qx * qx + qy * qy + qz * qz > R * R) return null;
+    if (this.invTick !== this.g.tick) { this.invTick = this.g.tick; this.group.updateMatrixWorld(true); for (let i = 0; i < this.parts.length; i++) this.inv[i].copy(this.parts[i].o.matrixWorld).invert(); }
+    let best = Infinity, zone = '';
+    for (let i = 0; i < this.parts.length; i++) {
+      const pt = this.parts[i]; if (pt.zone === 'shield' && this.shieldHp <= 0) continue;
+      _o.set(ox, oy, oz).applyMatrix4(this.inv[i]); _p.set(ox + dx, oy + dy, oz + dz).applyMatrix4(this.inv[i]); _p.sub(_o);   // ray in bone space, t stays in world units
+      let t = Infinity;
+      if (pt.zone === 'head') {   // a sphere around the head
+        const mx = _o.x - 0, my = _o.y - 0.13, mz = _o.z - 0.01, a2 = _p.x * _p.x + _p.y * _p.y + _p.z * _p.z, b2 = mx * _p.x + my * _p.y + mz * _p.z, c2 = mx * mx + my * my + mz * mz - 0.16 * 0.16, disc = b2 * b2 - a2 * c2;
+        if (disc >= 0) t = (-b2 - Math.sqrt(disc)) / a2;
+      } else { const h = rayBox(_o.x, _o.y, _o.z, _p.x, _p.y, _p.z, pt.b); if (h) t = h.t; }
+      if (t >= 0 && t < best) { best = t; zone = pt.zone; }
     }
-    if (best === null) return null; const tw = best / dl; if (tw > maxT) return null; return { t: tw, zone: bz };
+    if (best === Infinity || best > maxT) return null; return { t: best, zone };
   }
 
   applyHit(h) {
@@ -106,21 +127,23 @@ export class Zombie {
     g.hud.damageNumber(h.point, h.damage, h.zone === 'head');
     this.aggro();
     if (killed) this.die(h);
-    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.tier === 'boss' && h.damage < 60) && this.state !== 'attack' && this.state !== 'emerge') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
+    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.big && h.damage < 140) && !(this.tier === 'titan') && this.state !== 'attack' && this.state !== 'emerge') { this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }
     return killed;
   }
   aggro() { if (!this.alive || this.state === 'emerge') return; if (this.state !== 'attack' && this.state !== 'flinch') this.state = 'chase'; this.lost = 0; }
   alert(x, z) { if (this.state === 'idle' || this.state === 'patrol' || this.state === 'investigate') { this.state = 'investigate'; this.wander.x = x; this.wander.z = z; this.noiseT = 0; } }
 
   die(h) {
-    const g = this.g; this.sinkFlag = this.state === 'emerge'; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
+    const g = this.g; this.sinkFlag = this.state === 'emerge'; this.carClimb = null; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
     const head = h.zone === 'head' && !h.explosion; g.onKill(this, head);
-    g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'boss' ? 0.7 : 1 });
+    g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'titan' ? 0.45 : this.tier === 'boss' ? 0.7 : 1 });
+    if (this.grab && this.grab.car && this.grab.car.state === 'carried') { const c = this.grab.car; g.world.throwCar(c, c.x, c.z, 0, 8); c.vx = c.vz = 0; c.vy = 0; } this.grab = null; this.smashing = false;
+    if (this.tier === 'titan') { g.shake(2.2, 0.05); g.gore.dust.burst(this.p.x, 0.3, this.p.z, new THREE.Vector3(0, 1, 0), 18, 2, 9, 80, 1, 2.4, 1.2, 2.4); }
     const fwd = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; const dot = h.dir.x * fwd.x + h.dir.z * fwd.z; this.fallDir = dot < 0 ? -1 : 1; this.fallRoll = rand(-0.4, 0.4);
-    this.gibbed = h.explosion && h.damage >= this.maxhp * 0.65 && this.tier !== 'boss';
+    this.gibbed = h.explosion && h.damage >= this.maxhp * 0.65 && !this.big;
     if (this.gibbed) { const c = { x: this.p.x, y: this.p.y + 1.1, z: this.p.z }; g.gore.gibs(c, { x: h.dir.x * 7, y: 3, z: h.dir.z * 7 }, 14, 1.4); this.model.visible = false; this.deadT = 99; return; }
     this.poolT = 1.0;
-    if (head && h.damage >= 45 && this.tier !== 'boss') { this.head.visible = false; g.gore.fountain(this.head, 2.4); const wp = new THREE.Vector3(); this.head.getWorldPosition(wp); g.gore.gibs(wp, { x: h.dir.x * 4, y: 2, z: h.dir.z * 4 }, 5, 0.55); }
+    if (head && h.damage >= 45 && !this.big) { this.head.visible = false; g.gore.fountain(this.head, 2.4); const wp = new THREE.Vector3(); this.head.getWorldPosition(wp); g.gore.gibs(wp, { x: h.dir.x * 4, y: 2, z: h.dir.z * 4 }, 5, 0.55); }
     this.shove = { x: h.dir.x * Math.min(h.force || 3, 8) * 0.6, z: h.dir.z * Math.min(h.force || 3, 8) * 0.6 };
   }
 
@@ -128,6 +151,10 @@ export class Zombie {
   senses() {
     const g = this.g, P = g.player; const ex = this.p.x, ey = this.p.y + 1.6, ez = this.p.z; const dx = P.x - ex, dz = P.z - ez, dist = Math.hypot(dx, dz);
     if (Math.abs(P.y - this.p.y) > 4.5 && dist < 6) { /* different floor but close: still hears you */ }
+    // you made noise (shot, stabbed, threw a grenade): every zombie within earshot knows exactly where you are and comes for you
+    if (P.revealT > 0 && dist <= P.revealR) return true;
+    // crouched (or prone) with the flashlight off: nobody notices you unless they are within 10 feet (3.05 m) and can see you
+    if (P.stance > 0 && !P.lampOn) return dist <= STEALTH_RANGE && (dist < 1.2 || g.world.los(ex, ey, ez, P.x, P.eyeY, P.z));
     let hear = 8; if (P.sprinting) hear = 17; else if (P.stance > 0) hear = 2.5; else if (!P.moving) hear = 2.5; if (P.lampOn) hear += 3;
     if (dist <= hear) return true;
     let sight = 24; if (P.stance > 0) sight = lerp(4, 10, clamp(P.light, 0, 1));
@@ -135,6 +162,9 @@ export class Zombie {
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw); const ang = Math.acos(clamp((dx * fx + dz * fz) / (dist || 1), -1, 1)); if (ang > 60 * DEG) return false;
     return g.world.los(ex, ey, ez, P.x, P.eyeY, P.z);
   }
+
+  /** a swing only counts if nothing solid is between the zombie and the player */
+  canHit() { const P = this.g.player; return this.g.world.los(this.p.x, this.p.y + 1.2 * this.sc, this.p.z, P.x, P.y + 1.1, P.z); }
 
   // ---------- movement ----------
   steer(tx, tz, speed, dt, useNav) {
@@ -157,9 +187,10 @@ export class Zombie {
     if (g.over) { this.animate(dt); return; }
     this.atkCd -= dt; this.senseT -= dt; this.groanT -= dt;
     if (this.senseT <= 0) { this.senseT = 0.14; this.sensed = this.senses(); if (this.sensed) { this.lk = this.lk || {}; this.lk.x = P.x; this.lk.z = P.z; } }
-    if (this.groanT <= 0 && ['chase', 'patrol', 'investigate'].includes(this.state)) { this.groanT = rand(4, 9); g.audio.play('groan', { vol: 0.9, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: this.tier === 'boss' ? 0.65 : rand(0.85, 1.15) }); }
+    if (this.groanT <= 0 && ['chase', 'patrol', 'investigate', 'rip', 'grab'].includes(this.state)) { this.groanT = rand(4, 9); g.audio.play('groan', { vol: 0.9, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: this.tier === 'titan' ? 0.4 : this.tier === 'boss' ? 0.65 : rand(0.85, 1.15) }); }
 
     if (this.climb) this.updateClimb(dt);
+    else if (this.carClimb) this.updateCarClimb(dt);
     else switch (this.state) {
       case 'idle': if (this.sensed) this.state = 'chase'; else if (Math.random() < 0.4 * dt) { this.pickWander(); this.state = 'patrol'; } break;
       case 'patrol': if (this.sensed) { this.state = 'chase'; break; } this.steer(this.wander.x, this.wander.z, 0.9, dt, null); if (Math.hypot(this.wander.x - this.p.x, this.wander.z - this.p.z) < 1) this.state = 'idle'; break;
@@ -168,10 +199,13 @@ export class Zombie {
         else { this.noiseT += dt; this.yaw += 0.7 * dt; if (this.noiseT > 3.5) { this.pickWander(); this.state = 'patrol'; } } break;
       case 'chase': this.updateChase(dt); break;
       case 'attack': this.updateAttack(dt); break;
+      case 'rip': this.updateRip(dt); break;
+      case 'grab': this.updateGrab(dt); break;
       case 'flinch': this.flinchStun -= dt; if (this.flinchStun <= 0) this.state = 'chase'; break;
     }
     // collisions, separation, floor
-    const r = 0.38 * this.sc; if (!this.climb) { g.world.resolve(this.p, r, this.p.y, 1.9 * this.sc); }
+    if (!this.climb) { if (this.tier === 'titan') g.world.resolve(this.p, 1.0, this.p.y, 3.0, 1.7, true); else g.world.resolve(this.p, 0.38 * this.sc, this.p.y, 1.9 * this.sc, 0.38, !!this.carClimb); }   // the titan steps over props and ignores cars (it bumps them instead)
+    if (this.tier === 'titan') this.bumpCars();
     this.p.x = clamp(this.p.x, -47, 47); this.p.z = clamp(this.p.z, -47, 47);
     this.bleedT -= dt; if (this.hp < this.maxhp * 0.55 && this.walkT > 0.3 && this.bleedT <= 0) { this.bleedT = rand(0.6, 1.1); g.gore.splat({ x: this.p.x, y: this.p.y, z: this.p.z }, { x: 0, y: 1, z: 0 }, rand(0.15, 0.35), true); }
     this.animate(dt); this.syncTransform();
@@ -201,15 +235,52 @@ export class Zombie {
     this.yaw = c.up ? Math.PI / 2 : -Math.PI / 2; this.walkT = this.speed * 0.6;
     if (c.t >= 1) { this.climb = null; this.floor = c.up ? 1 : 0; this.p.y = this.floor ? FH : 0; this.p.x = c.up ? s.x1 + 0.9 : s.x0 - 0.9; }
   }
+  // ---------- climbing on top of cars ----------
+  /** height of the roof / bonnet of this car at (x, z) */
+  carTop(car, x, z) { const cab = car.cols[1], body = car.cols[0]; if (!car.flipped && x > cab.x0 && x < cab.x1 && z > cab.z0 && z < cab.z1) return cab.y1; return body.y1; }
+  /** a zombie that is up against a car, with the player on the other side (or on top of it), hauls itself onto the car and walks across */
+  tryCarClimb() {
+    const g = this.g, P = g.player, w = g.world; if (this.big || this.climb || this.p.y > 0.3 || !this.sensed) return;
+    const tx = P.x - this.p.x, tz = P.z - this.p.z, td = Math.hypot(tx, tz) || 1;
+    for (const car of w.carList) {
+      if (car.state !== 'rest') continue; const col = car.cols[0], dx = Math.max(col.x0 - this.p.x, 0, this.p.x - col.x1), dz = Math.max(col.z0 - this.p.z, 0, this.p.z - col.z1);
+      if (Math.hypot(dx, dz) > 0.9) continue;
+      const cx = (col.x0 + col.x1) / 2, cz = (col.z0 + col.z1) / 2, cd = Math.hypot(cx - this.p.x, cz - this.p.z) || 1, toward = (tx * (cx - this.p.x) + tz * (cz - this.p.z)) / (td * cd);
+      const over = P.x > col.x0 - 0.4 && P.x < col.x1 + 0.4 && P.z > col.z0 - 0.4 && P.z < col.z1 + 0.4;
+      if (toward < 0.25 && !over) continue;
+      const gx = clamp(this.p.x, col.x0 + 0.4, Math.max(col.x0 + 0.4, col.x1 - 0.4)), gz = clamp(this.p.z, col.z0 + 0.4, Math.max(col.z0 + 0.4, col.z1 - 0.4));
+      this.carClimb = { car, phase: 'up', t: 0, sx: this.p.x, sz: this.p.z, gx, gz, top: col.y1, age: 0, vy: 0 }; this.state = 'chase'; this.winding = false; return;
+    }
+  }
+  updateCarClimb(dt) {
+    const g = this.g, P = g.player, C = this.carClimb, car = C.car, col = car.cols[0]; C.age += dt;
+    if (car.state !== 'rest' && C.phase !== 'fall') { C.phase = 'fall'; C.vy = 0; }   // the car moved (a boss shoved it): down we go
+    if (C.phase === 'up') {
+      C.t += dt / 0.6; const k = smoothstep(0, 1, clamp(C.t, 0, 1)); this.p.x = lerp(C.sx, C.gx, k); this.p.z = lerp(C.sz, C.gz, k); this.p.y = lerp(0, C.top, k) + Math.sin(k * Math.PI) * 0.25; this.faceTo(P.x, P.z, dt); this.walkT = 1.2;
+      if (C.t >= 1) { C.phase = 'top'; C.t = 0; this.p.y = C.top; }
+    } else if (C.phase === 'top') {
+      const dx = P.x - this.p.x, dz = P.z - this.p.z, d = Math.hypot(dx, dz) || 1, ty = this.carTop(car, this.p.x, this.p.z); this.p.y += (ty - this.p.y) * (1 - Math.exp(-14 * dt));
+      this.atkCd -= 0;   // (cooldown is ticked in update)
+      if (d <= this.reach * 1.1 && Math.abs(P.y - this.p.y) < 1.7) { this.updateAttack(dt); }
+      else { this.winding = false; this.moveDir(dx / d, dz / d, this.speed * 0.65, dt); }
+      const off = this.p.x < col.x0 - 0.05 || this.p.x > col.x1 + 0.05 || this.p.z < col.z0 - 0.05 || this.p.z > col.z1 + 0.05;
+      if (off || C.age > 10) { C.phase = 'down'; C.t = 0; C.y0 = this.p.y; }
+    } else if (C.phase === 'down') {
+      C.t += dt / 0.4; const k = clamp(C.t, 0, 1); this.p.y = lerp(C.y0, 0, k * k); this.walkT = 1.5; this.p.x += Math.sin(this.yaw) * 1.6 * dt; this.p.z += Math.cos(this.yaw) * 1.6 * dt;
+      if (C.t >= 1) { this.p.y = 0; this.carClimb = null; this.state = 'chase'; }
+    } else {   // fall
+      C.vy -= 22 * dt; this.p.y += C.vy * dt; if (this.p.y <= 0) { this.p.y = 0; this.carClimb = null; this.state = 'chase'; }
+    }
+  }
   // ---------- climbing out of the ground ----------
   beginEmerge() {
-    const g = this.g, big = this.tier === 'boss'; this.state = 'emerge'; this.emergeT = 0; this.emergeDur = big ? 4.4 : 2.7; this.emergeDepth = 2.4 * this.sc; this.p.y = -this.emergeDepth; this.floor = 0; this.puffT = 0; this.broke = false;
+    const g = this.g, big = this.big; this.state = 'emerge'; this.emergeT = 0; this.emergeDur = this.tier === 'titan' ? 6 : big ? 4.4 : 2.7; this.emergeDepth = 2.4 * this.sc; this.p.y = -this.emergeDepth; this.floor = 0; this.puffT = 0; this.broke = false;
     this.eyes.visible = false; this.syncTransform();
     g.gore.emerge(this.p.x, this.p.z, big ? 2 : 1, false); g.audio.play('dig', { vol: big ? 1 : 0.85, pos: { x: this.p.x, y: 0.4, z: this.p.z }, rate: big ? 0.65 : rand(0.9, 1.15) });
-    if (big) g.shake(1.6, 0.05);
+    if (big) g.shake(this.tier === 'titan' ? 2.6 : 1.6, 0.05);
   }
   updateEmerge(dt) {
-    const g = this.g, big = this.tier === 'boss'; this.emergeT += dt; const k = clamp(this.emergeT / this.emergeDur, 0, 1);
+    const g = this.g, big = this.big; this.emergeT += dt; const k = clamp(this.emergeT / this.emergeDur, 0, 1);
     // phase 1 (0 - 25%): the ground heaves and a hand pokes out. phase 2: the ground breaks, the body drags itself up. phase 3: stands.
     const rise = smoothstep(0.22, 1, k), py = lerp(-this.emergeDepth, 0, rise); this.p.y = k >= 1 ? 0 : py;
     this.puffT -= dt; if (this.puffT <= 0 && k < 0.95) { this.puffT = big ? 0.16 : 0.22; g.gore.emergeDust(this.p.x + rand(-0.35, 0.35), this.p.z + rand(-0.35, 0.35), big ? 1.6 : 1); }
@@ -221,24 +292,89 @@ export class Zombie {
     this.arm[0].rotation.set(-2.9 * up + this.arm[0].rotation.x * (1 - up) + wig * up, 0, -0.25 * up + this.arm[0].rotation.z * (1 - up)); this.arm[1].rotation.set(-2.6 * up + this.arm[1].rotation.x * (1 - up) - wig * up, 0, 0.3 * up + this.arm[1].rotation.z * (1 - up));
     this.torso.rotation.x = lerp(this.torso.rotation.x, 0.95, up * 0.9); this.torso.rotation.z += Math.sin(this.emergeT * 4) * 0.08 * up; this.head.rotation.x = lerp(this.head.rotation.x, -0.7, up * 0.8);
     for (let i = 0; i < 2; i++) { this.thigh[i].rotation.x = lerp(this.thigh[i].rotation.x, i ? -0.9 : -0.4, up); this.shin[i].rotation.x = lerp(this.shin[i].rotation.x, i ? 1.2 : 0.6, up); }
-    if (k >= 1) { this.p.y = 0; this.state = 'chase'; this.lost = 0; this.lk = { x: g.player.x, z: g.player.z }; this.sensed = true; if (big) g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: 0.5 }); }
+    if (k >= 1) { this.p.y = 0; this.state = 'chase'; this.lost = 0; this.lk = { x: g.player.x, z: g.player.z }; this.sensed = true; if (big) g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: this.tier === 'titan' ? 0.35 : 0.5 }); }
     this.syncTransform();
   }
   updateChase(dt) {
+    if (this.tier === 'titan') return this.updateTitan(dt);
     const g = this.g, P = g.player; if (this.sensed) this.lost = 0; else this.lost += dt;
     const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z);
     this.chaseTo(tx, tz, this.speed, dt, true);
     const d = Math.hypot(P.x - this.p.x, P.z - this.p.z);
-    if (d <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 1.6) { this.state = 'attack'; this.winding = false; return; }
+    if (d <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 1.6 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
+    this.carChk -= dt; if (this.carChk <= 0 && this.floor === 0) { this.carChk = 0.2; this.tryCarClimb(); }
     if (this.lost > 6) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
   }
   updateAttack(dt) {
-    const g = this.g, P = g.player; this.faceTo(P.x, P.z, dt); const d = Math.hypot(P.x - this.p.x, P.z - this.p.z);
-    if (this.winding) { this.windT -= dt; if (this.windT <= 0) { this.winding = false; if (d <= this.reach * 1.3 && Math.abs(P.y - this.p.y) < 1.8) g.hurtPlayer(this.dmg, this.p.x, this.p.z); } return; }
-    if (d > this.reach * 1.25) { this.state = 'chase'; return; }
-    if (this.atkCd <= 0) { this.atkCd = 1.5; this.winding = true; this.windT = 0.45; this.attackT = 0.9; g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.5, z: this.p.z } }); }
+    const g = this.g, P = g.player; this.faceTo(P.x, P.z, dt); const d = Math.hypot(P.x - this.p.x, P.z - this.p.z), big = this.big;
+    if (this.winding) {
+      this.windT -= dt; if (big) this.smashT += dt;
+      if (this.windT <= 0) { this.winding = false; if (big) this.smashImpact(); else if (d <= this.reach * 1.3 && Math.abs(P.y - this.p.y) < 1.8 && this.canHit()) g.hurtPlayer(this.dmg, this.p.x, this.p.z); }
+      return;
+    }
+    if (big) { this.smashT += dt; if (this.smashT > this.smashDur) { this.smashing = false; this.smashT = 0; } }
+    if (d > this.reach * 1.25 || !this.canHit()) { this.winding = false; this.state = 'chase'; return; }
+    if (this.atkCd <= 0) {
+      if (big) { const wind = this.tier === 'titan' ? 1.15 : 0.8; this.atkCd = this.tier === 'titan' ? 3 : 2.2; this.winding = true; this.windT = wind + 0.1; this.smashing = true; this.smashT = 0; this.smashWind = wind; this.smashDur = wind + 0.65; g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.5, z: this.p.z }, rate: this.tier === 'titan' ? 0.4 : 0.6 }); }
+      else { this.atkCd = this.knife ? 1.1 : 1.5; this.winding = true; this.windT = this.knife ? 0.36 : 0.45; this.attackT = 0.9; g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 1.5, z: this.p.z } }); }
+    }
+  }
+  /** the slam of a two-arm smash: an area in front of the boss */
+  smashImpact() {
+    const g = this.g, P = g.player, T = this.tier === 'titan', fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), reach = T ? 5.2 : 2.2, cx = this.p.x + fx * reach, cz = this.p.z + fz * reach, rad = T ? 6 : 2.7;
+    if (Math.hypot(P.x - cx, P.z - cz) <= rad && Math.abs(P.y - this.p.y) < (T ? 4 : 2.2) && g.world.los(this.p.x, this.p.y + (T ? 3 : 1.5), this.p.z, P.x, P.y + 1.1, P.z)) g.hurtPlayer(this.dmg, this.p.x, this.p.z);   // walls stop the slam
+    const U = new THREE.Vector3(0, 1, 0), q = g.gore.q.particles; g.gore.dust.burst(cx, 0.2, cz, U, Math.round((T ? 16 : 8) * q) + 2, 2, T ? 9 : 6, 90, 0.7, T ? 2.6 : 1.5, 0.9, 1.8); g.gore.rubble.burst(cx, 0.2, cz, U, Math.round((T ? 22 : 10) * q) + 2, 3, 9, 80, 0.04, 0.12, 0.8, 1.6);
+    g.gore.crackAt && g.gore.crackAt(cx, cz, T ? 4 : 2.2);
+    g.audio.play('smash', { vol: 1, pos: { x: cx, y: 0.3, z: cz }, rate: T ? 0.6 : 0.9 }); const dd = Math.hypot(P.x - cx, P.z - cz); g.shake((T ? 1.6 : 0.8) * Math.max(0.25, 1 - dd / 30), 0.12); g.zombies.noise(cx, cz, 30);
+    if (T) for (const c of g.world.carList) if ((c.state === 'rest') && Math.hypot(c.x - cx, c.z - cz) < rad) g.world.bumpCar(c, c.x - cx, c.z - cz, 2, 0.8);
   }
 
+  // ---------- the titan ----------
+  /** it bumps into parked cars: they either get shoved aside or flipped over */
+  bumpCars() {
+    const w = this.g.world; for (const c of w.carList) { if (c.state !== 'rest' || c.cd > 0) continue; const dx = c.x - this.p.x, dz = c.z - this.p.z; if (dx * dx + dz * dz < 3.3 * 3.3) w.bumpCar(c, dx, dz, 1, 0.55); }
+  }
+  updateTitan(dt) {
+    const g = this.g, P = g.player, w = g.world; if (this.sensed) this.lost = 0; else this.lost += dt;
+    this.carCd -= dt; const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z), dP = Math.hypot(P.x - this.p.x, P.z - this.p.z);
+    // 1) the player hides in a building: walk up to its wall, roar for 5 seconds, then rip the whole thing off
+    const B = P.alive !== false ? w.buildingAt(P.x, P.z, -0.2) : null;
+    if (B && (this.sensed || this.lost < 8)) {
+      const qx = clamp(this.p.x, B.x0, B.x1), qz = clamp(this.p.z, B.z0, B.z1), dB = Math.hypot(qx - this.p.x, qz - this.p.z);
+      if (dB <= 4.6) { this.state = 'rip'; this.ripT = 5; this.ripB = B; this.ripPuff = 0; g.hud.banner('IT IS TEARING THE BUILDING APART - GET OUT!', 4.8, '#ff6a2a', true); g.audio.play('roar', { vol: 1, jitter: false, rate: 0.6 }); return; }
+      this.chaseTo(tx, tz, this.speed, dt, true); return;
+    }
+    // 2) throw a car at a player who is out in the open
+    if (this.carCd <= 0 && dP > 9 && dP < 42 && this.sensed) {
+      let best = null, bd = 1e9; for (const c of w.carList) { if (c.state !== 'rest') continue; const d = Math.hypot(c.x - this.p.x, c.z - this.p.z); if (d < 20 && d < bd) { bd = d; best = c; } }
+      if (best) { this.grab = { car: best, phase: 'walk', t: 0 }; this.state = 'grab'; return; } this.carCd = 3;
+    }
+    this.chaseTo(tx, tz, this.speed, dt, true);
+    if (dP <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 3 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
+    if (this.lost > 8) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
+  }
+  updateRip(dt) {
+    const g = this.g, P = g.player, B = this.ripB; this.faceTo(B.cx, B.cz, dt);
+    if (!B.alive || !g.world.buildingAt(P.x, P.z, 0.6) || g.world.buildingAt(P.x, P.z, 0.6) !== B) { this.state = 'chase'; return; }   // the player ran out: it gives up on the building
+    this.ripT -= dt; this.ripPuff -= dt;
+    if (this.ripPuff <= 0) { this.ripPuff = 0.28; const U = new THREE.Vector3(0, 1, 0); const qx = clamp(this.p.x, B.x0, B.x1), qz = clamp(this.p.z, B.z0, B.z1); g.gore.dust.burst(qx, 0.3, qz, U, 3, 1, 4, 80, 0.8, 1.6, 0.8, 1.5); g.gore.rubble.burst(qx, 0.4, qz, U, 4, 2, 6, 80, 0.04, 0.1, 0.7, 1.4); g.shake(0.5, 0.1); g.audio.play('rumble', { vol: 0.7, pos: { x: B.cx, y: 1, z: B.cz }, jitter: false }); }
+    if (this.ripT <= 0) { g.world.ripBuilding(B, this.p.x, this.p.z); this.state = 'chase'; this.carCd = Math.min(this.carCd, 2); }
+  }
+  updateGrab(dt) {
+    const g = this.g, P = g.player, w = g.world, G = this.grab; if (!G || !G.car || (G.car.state !== 'rest' && G.car.state !== 'carried')) { this.grab = null; this.state = 'chase'; this.carCd = 4; return; }
+    const c = G.car, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    if (G.phase === 'walk') { this.steer(c.x, c.z, this.speed * 1.2, dt, null); this.faceTo(c.x, c.z, dt); G.t += dt; if (Math.hypot(c.x - this.p.x, c.z - this.p.z) < 3.8 || G.t > 9) { if (G.t > 9) { this.grab = null; this.state = 'chase'; this.carCd = 5; return; } G.phase = 'lift'; G.t = 0; G.x0 = c.x; G.z0 = c.z; w.grabCar(c); g.audio.play('crash', { vol: 0.7, pos: { x: c.x, y: 1, z: c.z }, rate: 0.7 }); } return; }
+    this.faceTo(P.x, P.z, dt); G.t += dt;
+    const hx = this.p.x + fx * 1.6, hz = this.p.z + fz * 1.6;
+    if (G.phase === 'lift') {
+      const k = smoothstep(0, 1, clamp(G.t / 1.2, 0, 1)); c.x = lerp(G.x0, hx, k); c.z = lerp(G.z0, hz, k); c.y = lerp(0, 6.4, k); c.roll = Math.sin(G.t * 9) * 0.08; c.ry += dt * 0.3; w.syncCar(c);
+      if (G.t >= 1.2) { G.phase = 'throw'; G.t = 0; g.audio.play('zattack', { vol: 1, pos: { x: this.p.x, y: 3, z: this.p.z }, rate: 0.35 }); }
+    } else if (G.phase === 'throw') {
+      if (!G.thrown) { c.x = hx; c.z = hz; c.y = 6.4; w.syncCar(c); }
+      if (G.t >= 0.3 && !G.thrown) { G.thrown = true; const lead = 0.5; w.throwCar(c, P.x + (P.vx || 0) * lead, P.z + (P.vz || 0) * lead, P.y + 0.8, 27); g.audio.play('whoosh', { vol: 1, pos: { x: c.x, y: 6, z: c.z } }); g.shake(0.5, 0.1); }
+      if (G.t >= 0.85) { this.grab = null; this.state = 'chase'; this.carCd = 8 + Math.random() * 5; }
+    }
+  }
   updateDead(dt) {
     this.deadT += dt; const g = this.g;
     if (this.sinkFlag) { this.p.y = Math.max(-2.6, this.p.y - 1.1 * dt); if (this.p.y <= -2.5) { this.state = 'gone'; this.group.visible = false; return; } }
@@ -248,7 +384,7 @@ export class Zombie {
     if (this.shove && this.fall < 1) { this.p.x += this.shove.x * dt * (1 - k); this.p.z += this.shove.z * dt * (1 - k); this.g.world.resolve(this.p, 0.4, 0, 1); }
     this.arm[0].rotation.x = lerp(this.arm[0].rotation.x, -2.3, dt * 6); this.arm[1].rotation.x = lerp(this.arm[1].rotation.x, -1.2, dt * 6); this.arm[0].rotation.z = -0.5; this.arm[1].rotation.z = 0.7;
     this.thigh[0].rotation.x = lerp(this.thigh[0].rotation.x, 0.3, dt * 5); this.thigh[1].rotation.x = lerp(this.thigh[1].rotation.x, -0.2, dt * 5);
-    if (this.poolT !== undefined) { this.poolT -= dt; if (this.poolT <= 0) { this.poolT = undefined; g.gore.poolAt(this.p.x, this.p.z, this.tier === 'boss' ? 2.4 : 1.5); } }
+    if (this.poolT !== undefined) { this.poolT -= dt; if (this.poolT <= 0) { this.poolT = undefined; g.gore.poolAt(this.p.x, this.p.z, this.tier === 'titan' ? 6 : this.tier === 'boss' ? 2.4 : 1.5); } }
     if (this.deadT > 20) { this.state = 'gone'; this.group.visible = false; }
     this.syncTransform();
   }
@@ -266,6 +402,9 @@ export class Zombie {
     this.torso.rotation.set(lean, Math.sin(this.phase * 0.5) * 0.14 * stride, Math.sin(it * 0.8 + this.phase) * 0.05 + this.flinchSide * 0.24 * this.flinch);
     this.head.rotation.set(-lean * 0.5 + 0.1, Math.sin(it * 0.5 + this.phase) * 0.17, 0.2 + Math.sin(it * 0.9 + this.phase) * 0.1 + this.flinchSide * 0.4 * this.flinch);
     this.pelvis.position.y = 1.0 - Math.abs(Math.sin(this.phase)) * 0.035 * stride; this.pelvis.rotation.y = -Math.sin(this.phase * 0.5) * 0.1 * stride;
+    if (this.carClimb && this.carClimb.phase === 'up') {   // reaching up and over
+      const k = Math.sin(clamp(this.carClimb.t, 0, 1) * Math.PI); this.arm[0].rotation.x = -2.6 * k + this.arm[0].rotation.x * (1 - k); this.arm[1].rotation.x = -2.3 * k + this.arm[1].rotation.x * (1 - k); this.torso.rotation.x = 0.35 + 0.5 * k; this.thigh[0].rotation.x = -1.2 * k; this.shin[0].rotation.x = 1.3 * k;
+    }
   }
 }
 
@@ -285,31 +424,42 @@ export class ZombieManager {
   reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.bossStarted = false; this.bossT = -1; this.spawnT = 2; }
   spawner(dt) {
     const g = this.g, lvl = g.level, maxAlive = Math.min(5 + lvl * 2, g.quality.maxAlive), alive = this.aliveCount;
-    // level 5: the boss only comes once every other zombie has been killed, announced by a message and a far-off roar
-    if (lvl >= 5 && this.bossStarted) {
-      if (!this.boss) { this.bossT -= dt; if (this.bossT <= 0) { if (this.spawn('boss')) this.boss = true; else this.bossT = 0.5; } }
+    if (g.phase !== 'night') return;
+    // every 5th level: once the quota is dead the boss comes, announced by a message and a far-off roar (level 25: the titan)
+    if (isBossLevel(lvl) && this.bossStarted) {
+      if (!this.boss) { this.bossT -= dt; if (this.bossT <= 0) { if (this.spawn(isTitanLevel(lvl) ? 'titan' : 'boss')) { this.boss = true; g.onBossSpawn && g.onBossSpawn(); } else this.bossT = 0.5; } }
       return;
     }
-    if (g.kills + alive >= g.killsNeeded) { if (lvl >= 5 && alive === 0) this.startBoss(); return; }
+    if (g.kills + alive >= g.killsNeeded) { if (isBossLevel(lvl) && alive === 0) this.startBoss(); return; }
     if (alive >= maxAlive) return;
-    this.spawnT -= dt; if (this.spawnT > 0) return; this.spawnT = lerp(3.2, 1.3, clamp((lvl - 1) / 4, 0, 1)) * rand(0.8, 1.2);
-    this.spawn(lvl >= 3 && Math.random() < 0.28 ? 'strong' : 'regular');
+    this.spawnT -= dt; if (this.spawnT > 0) return; this.spawnT = lerp(3.2, 1.0, clamp((lvl - 1) / 24, 0, 1)) * rand(0.8, 1.2);
+    const strong = lvl >= 3 && Math.random() < clamp(0.1 + 0.012 * lvl, 0, 0.4);
+    const z = this.spawn(strong ? 'strong' : 'regular', true);
+    if (z) {   // mutations: knives after level 10, riot shields after level 15
+      const kn = lvl >= KNIFE_FROM ? clamp(0.2 + (lvl - KNIFE_FROM) * 0.02, 0, 0.45) : 0, sh = lvl >= SHIELD_FROM ? clamp(0.15 + (lvl - SHIELD_FROM) * 0.02, 0, 0.35) : 0;
+      z.equip(Math.random() < kn, Math.random() < sh);
+    }
   }
   startBoss() {
-    const g = this.g; this.bossStarted = true; this.bossT = 5.2;
-    g.hud.banner('The unforsaken is coming...', 5, '#9a0c0c', true); g.audio.play('roar', { vol: 0.85, jitter: false, rate: 0.95 }); g.shake(4, 0.03);
+    const g = this.g, T = isTitanLevel(g.level); this.bossStarted = true; this.bossT = T ? 6.5 : 5.2;
+    g.hud.banner(T ? 'something enormous is coming...' : 'The unforsaken is coming...', T ? 6 : 5, '#9a0c0c', true); g.audio.play('roar', { vol: 0.9, jitter: false, rate: T ? 0.6 : 0.95 }); g.shake(T ? 6 : 4, 0.03);
+  }
+  /** morning: whatever is left of the night burns up in the sunlight */
+  dawnBurn() {
+    const U = new THREE.Vector3(0, 1, 0); for (const z of this.list) { if (!z.alive) continue; this.g.gore.fire.burst(z.p.x, z.p.y + 0.6, z.p.z, U, 6, 1, 3, 30, 0.3, 0.7, 0.4, 0.9); this.g.gore.smoke.burst(z.p.x, z.p.y + 1, z.p.z, U, 6, 0.6, 1.8, 30, 0.3, 0.7, 1, 2); z.state = 'gone'; z.group.visible = false; z.carClimb = null; }
+    this.boss = false; this.bossStarted = false;
   }
   // pick a spot anywhere on the walkable map: not close to the player, and (unless it is far away) not in their line of sight
-  spawn(tier) {
+  spawn(tier, ret = false) {
     const g = this.g, pts = g.world.spawn, P = g.player; if (!pts.length) return false; const z = this.list.find((q) => q.state === 'gone'); if (!z) return false;
-    const minD = tier === 'boss' ? 26 : g.level >= 4 ? 12 : 15; let best = null, bs = -1;
+    const big = tier === 'boss' || tier === 'titan', minD = big ? 26 : g.level >= 4 ? 12 : 15; let best = null, bs = -1;
     for (let t = 0; t < 18; t++) {
-      const c = pick(pts), d = Math.hypot(c.x - P.x, c.z - P.z); if (d < minD) continue; let sc = Math.min(d, 55) * rand(0.6, 1);
+      const c = pick(pts), d = Math.hypot(c.x - P.x, c.z - P.z); if (d < minD || (big && g.world.buildingAt(c.x, c.z, 2.5))) continue; let sc = Math.min(d, 55) * rand(0.6, 1);
       if (d < 30 && g.world.los(P.x, P.eyeY, P.z, c.x, 1.0, c.z)) sc *= 0.15;          // right in front of the player is allowed only if it is far
-      if (tier === 'boss') sc = d;                                                       // boss: as far away as possible
+      if (big) sc = d;                                                                   // boss: as far away as possible
       if (sc > bs) { bs = sc; best = c; }
     }
     if (!best) best = pick(pts);
-    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.beginEmerge(); return true;
+    z.reset(tier, best.x, best.z); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.beginEmerge(); return ret ? z : true;
   }
 }

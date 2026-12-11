@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, rand } from './util.js';
 import { bloodSplatCanvas } from './textures.js';
+import { WEAPON_ORDER } from './config.js';
 
 // tiny silhouettes for the weapon bar squares
 function weaponIcon(kind) {
@@ -9,21 +10,26 @@ function weaponIcon(kind) {
   const poly = (pts) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
   if (kind === 'knife') { poly([[44, 26], [124, 32], [134, 40], [44, 44]]); g.fillRect(36, 20, 8, 30); g.fillRect(8, 26, 30, 18); g.beginPath(); g.arc(8, 35, 7, 0, 7); g.fill(); g.fillStyle = '#000'; for (let i = 0; i < 4; i++) g.fillRect(14 + i * 6, 26, 2, 18); }
   else if (kind === 'pistol') { g.fillRect(24, 18, 90, 20); g.fillRect(100, 22, 22, 12); poly([[28, 38], [58, 38], [50, 68], [26, 68]]); g.fillStyle = '#000'; g.fillRect(34, 22, 40, 3); g.fillStyle = '#e6e1d4'; g.lineWidth = 4; g.beginPath(); g.moveTo(60, 38); g.lineTo(72, 38); g.quadraticCurveTo(80, 52, 60, 52); g.stroke(); g.fillRect(28, 12, 8, 6); g.fillRect(104, 12, 6, 6); }
+  else if (kind === 'shotgun') { poly([[2, 30], [36, 26], [40, 48], [6, 54]]); g.fillRect(36, 28, 36, 18); g.fillRect(70, 30, 66, 6); g.fillRect(70, 38, 54, 5); g.fillStyle = '#9a8a70'; g.fillRect(78, 36, 24, 10); g.fillStyle = '#e6e1d4'; poly([[44, 46], [58, 46], [54, 66], [42, 66]]); g.fillRect(134, 28, 5, 6); }
+  else if (kind === 'sniper') { poly([[2, 34], [34, 30], [38, 50], [6, 56]]); g.fillRect(34, 32, 40, 16); g.fillRect(72, 36, 66, 5); g.fillRect(132, 33, 10, 11); g.fillRect(40, 18, 40, 9); g.fillRect(36, 22, 6, 12); g.fillRect(70, 22, 6, 12); g.fillRect(78, 15, 8, 15); poly([[46, 48], [60, 48], [56, 66], [44, 66]]); }
+  else if (kind === 'minigun') { g.fillRect(36, 28, 38, 22); for (let i = 0; i < 4; i++) g.fillRect(72, 28 + i * 6, 66, 3); g.fillRect(70, 26, 6, 28); g.fillRect(134, 26, 6, 28); poly([[42, 50], [58, 50], [54, 68], [40, 68]]); g.fillRect(14, 34, 24, 18); g.fillRect(14, 30, 6, 6); }
+  else if (kind === 'rpg') { g.fillRect(14, 30, 92, 12); poly([[2, 24], [22, 30], [22, 42], [2, 48]]); poly([[104, 32], [126, 36], [104, 40]]); g.fillRect(96, 28, 8, 16); g.fillStyle = '#b02a18'; poly([[106, 33], [140, 36], [106, 39]]); g.fillStyle = '#e6e1d4'; poly([[44, 42], [56, 42], [52, 62], [42, 62]]); g.fillRect(66, 42, 8, 14); g.fillRect(40, 22, 4, 8); }
   else { poly([[4, 30], [38, 26], [38, 46], [8, 52]]); g.fillRect(38, 26, 52, 22); g.fillRect(88, 30, 40, 12); g.fillRect(126, 33, 14, 6); g.fillRect(46, 14, 34, 12); poly([[56, 48], [74, 48], [70, 72], [52, 72]]); g.fillRect(40, 46, 10, 22); g.fillStyle = '#000'; for (let i = 0; i < 5; i++) g.fillRect(94 + i * 7, 33, 3, 6); }
   return c;
 }
-const SLOTS = [['knife', 'slot1'], ['pistol', 'slot2'], ['ar', 'slot3']];
+const SLOTS = WEAPON_ORDER.map((w, i) => [w, 'slot' + (i + 1)]);
 
 export class Hud {
   constructor() {
     const $ = (id) => document.getElementById(id); this.$ = $;
-    this.e = { hp: $('hp'), ammo: $('ammo'), wname: $('wname'), gren: $('gren'), level: $('level'), kills: $('kills'), score: $('score'), stam: $('stam'), prompt: $('prompt'), banner: $('banner'), hm: $('hitmarker'), pop: $('popups'), nums: $('numbers'), blood: $('bloodv'), dark: $('darkv'), pulse: $('pulsev'), splats: $('splats'), cross: $('crosshair'), tip: $('tip') };
+    this.e = { hp: $('hp'), ammo: $('ammo'), wname: $('wname'), gren: $('gren'), level: $('level'), kills: $('kills'), score: $('score'), stam: $('stam'), prompt: $('prompt'), banner: $('banner'), hm: $('hitmarker'), pop: $('popups'), nums: $('numbers'), blood: $('bloodv'), dark: $('darkv'), pulse: $('pulsev'), splats: $('splats'), cross: $('crosshair'), dot: $('reddot'), scope: $('scope'), stamb: $('stambg'), daybox: $('daybox'), daytime: $('daytime'), skip: $('skipday'), mm: $('minimap'), hid: $('stealth') };
+    this.mmCtx = this.e.mm.getContext('2d'); this.mmStatic = document.createElement('canvas'); this.mmStatic.width = this.mmStatic.height = 170; this.mmDirty = true; this.onSkip = null; this.e.skip.addEventListener('click', () => this.onSkip && this.onSkip());
     this.floaters = []; this.free = []; this.camera = null; this.v = new THREE.Vector3(); this.flash = 0; this.persist = 0; this.pulse = 0; this.lastSpread = -1; this.cache = {}; this.splatImgs = []; this.splatPool = [];
     for (let i = 0; i < 4; i++) this.splatImgs.push(bloodSplatCanvas(256, 100 + i).toDataURL());
     this.bannerT = 0; this.wbar = $('wbar'); this.rring = $('rring'); this.slots = {}; this.rp = -1;
     for (const [name] of SLOTS) { const d = document.createElement('div'); d.className = 'wslot locked'; const n = document.createElement('i'), cv = weaponIcon(name), e = document.createElement('em'); d.append(n, cv, e); this.wbar.appendChild(d); this.slots[name] = { d, n, e }; }
   }
-  // weapon bar: 3 squares (knife / pistol / rifle) with the key that selects each one; the selected one is highlighted
+  // weapon bar: one square per weapon (knife / pistol / rifle / shotgun / sniper / RPG) with the key that selects each one; the selected one is highlighted
   weaponBar(P, binds) {
     for (const [name, act] of SLOTS) {
       const sl = this.slots[name], owned = !!P.owned[name], sel = P.cur === name, key = 'k' + name + binds.label(act), cls = 'wslot' + (owned ? '' : ' locked') + (sel ? ' sel' : '') + (owned && name !== 'knife' && P.ammo[name].clip === 0 ? ' empty' : '');
@@ -36,10 +42,37 @@ export class Hud {
   set(k, v, prop = 'textContent') { if (this.cache[k] !== v) { this.cache[k] = v; this.e[k][prop] = v; } }
   health(hp, max) { this.set('hp', String(Math.max(0, Math.round(hp)))); const p = hp / max; this.e.hp.style.color = p < 0.3 ? '#e02020' : ''; this.persist = p < 0.5 ? (0.55 * (1 - p / 0.5)) : 0; }
   ammo(a, sub, empty) { this.set('ammo', a, 'innerHTML'); this.set('wname', sub); this.e.ammo.style.color = empty ? '#e02020' : ''; }
-  grenades(n) { this.set('gren', 'GRENADES  x' + n); }
-  stats(level, kills, need, score, boss) { this.set('level', 'LEVEL ' + level); this.set('kills', boss ? 'THE UNFORSAKEN' : 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
-  stamina(p) { const v = Math.round(clamp(p, 0, 1) * 100) / 100; if (this.cache.st !== v) { this.cache.st = v; this.e.stam.style.transform = `scaleX(${v})`; } }
-  spread(deg, ads, knife) { const px = Math.round(6 + deg * 22); if (px !== this.lastSpread) { this.lastSpread = px; this.e.cross.style.setProperty('--gap', px + 'px'); } this.e.cross.style.opacity = knife ? 0.5 : ads ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife); }
+  grenades(n, max = 8) { this.set('gren', 'GRENADES  x' + n + ' / ' + max); }
+  stats(level, kills, need, score, boss) { this.set('level', 'LEVEL ' + level + ' / 25'); this.set('kills', boss || 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
+  stealth(on) { if (this.cache.hid !== on) { this.cache.hid = on; this.e.hid.classList.toggle('hidden', !on); } }
+  stamina(p, cooling = false) { const v = Math.round(clamp(p, 0, 1) * 100) / 100; if (this.cache.st !== v) { this.cache.st = v; this.e.stam.style.transform = `scaleX(${v})`; } if (this.cache.cool !== cooling) { this.cache.cool = cooling; this.e.stamb.classList.toggle('cool', cooling); } }
+  // Scoped weapons (assault rifle, sniper): while aiming down the sights the crosshair is gone and only the red dot is left; the sniper also shows the scope overlay.
+  spread(deg, ads, knife, scoped = false, scopeAmt = 0) {
+    const px = Math.round(6 + deg * 22); if (px !== this.lastSpread) { this.lastSpread = px; this.e.cross.style.setProperty('--gap', px + 'px'); }
+    this.e.cross.style.opacity = scoped ? 0 : knife ? 0.5 : ads ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife);
+    if (this.cache.dot !== scoped) { this.cache.dot = scoped; this.e.dot.style.display = scoped ? 'block' : 'none'; }
+    const sa = Math.round(scopeAmt * 20) / 20; if (this.cache.scope !== sa) { this.cache.scope = sa; this.e.scope.style.opacity = sa; }
+  }
+  /** the daylight break between two nights */
+  day(on, secs, label) { if (this.cache.dayOn !== on) { this.cache.dayOn = on; this.e.daybox.classList.toggle('hidden', !on); } if (on) { const t = 'NEXT NIGHT IN ' + Math.max(0, Math.ceil(secs)) + 's'; if (this.cache.dayT !== t) { this.cache.dayT = t; this.e.daytime.textContent = t; } if (this.cache.dayK !== label) { this.cache.dayK = label; this.e.skip.textContent = 'SKIP DAY  [' + label + ']'; } } }
+  // ---- minimap (top right): the streets and buildings, the stores, you, and the boss when it is out ----
+  minimapStatic(world) {
+    const c = this.mmStatic.getContext('2d'), S = 1.7, X = (x) => 85 - x * S, Z = (z) => 85 - z * S; c.clearRect(0, 0, 170, 170);
+    c.fillStyle = 'rgba(6,8,10,0.78)'; c.fillRect(0, 0, 170, 170); c.fillStyle = 'rgba(70,74,80,0.55)';
+    for (const x of [-30, 0, 30]) for (const z of [-30, 0, 30]) c.fillRect(X(x + 12.5), Z(z + 12.5), 25 * S, 25 * S);   // sidewalk blocks
+    for (const b of world.buildings) { if (!b.alive) continue; c.fillStyle = b.store ? (world.storeOpen ? '#c98a22' : '#6b5a38') : '#59606a'; c.fillRect(X(b.x1), Z(b.z1), (b.x1 - b.x0) * S, (b.z1 - b.z0) * S); }
+    c.fillStyle = world.storeOpen ? '#c98a22' : '#6b5a38'; c.fillRect(X(7), Z(-34), 14 * S, 3.5 * S);   // the start store
+    c.fillStyle = '#ffe9a8'; c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; for (const st of world.stores) c.fillText('$', X(st.x), Z(st.z));
+    c.strokeStyle = 'rgba(200,200,200,0.6)'; c.lineWidth = 2; c.strokeRect(1, 1, 168, 168); this.mmDirty = false;
+  }
+  minimap(game) {
+    const w = game.world, c = this.mmCtx, P = game.player, S = 1.7; if (!w) return; if (this.mmDirty || this.mmBuildings !== w.buildings.filter((b) => b.alive).length) { this.mmBuildings = w.buildings.filter((b) => b.alive).length; this.minimapStatic(w); }
+    c.clearRect(0, 0, 170, 170); c.drawImage(this.mmStatic, 0, 0);
+    for (const z of game.zombies.list) if (z.alive && z.big) { const x = 85 - z.p.x * S, y = 85 - z.p.z * S, r = 5 + Math.sin(game.time * 6) * 1.5; c.fillStyle = '#ff2a1a'; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.stroke(); }
+    const px = 85 - P.x * S, py = 85 - P.z * S, a = Math.atan2(Math.cos(P.yaw), Math.sin(P.yaw)); c.save(); c.translate(px, py); c.rotate(a);
+    c.fillStyle = 'rgba(255,255,255,0.14)'; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 26, -0.6, 0.6); c.closePath(); c.fill();   // where you are looking
+    c.fillStyle = '#3df06a'; c.strokeStyle = '#052'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(8, 0); c.lineTo(-5, 5); c.lineTo(-2, 0); c.lineTo(-5, -5); c.closePath(); c.fill(); c.stroke(); c.restore();
+  }
   prompt(t) { this.e.prompt.textContent = t; this.e.prompt.style.display = t ? 'block' : 'none'; }
   banner(text, secs = 3, color = '#c01818', long = false) { const b = this.e.banner; b.textContent = text; b.style.color = color; b.classList.toggle('long', !!long); b.classList.remove('show'); void b.offsetWidth; b.style.setProperty('--dur', secs + 's'); b.classList.add('show'); }
   hitmarker(kill) { const h = this.e.hm; h.classList.remove('pop', 'kill'); void h.offsetWidth; h.classList.add('pop'); if (kill) h.classList.add('kill'); }

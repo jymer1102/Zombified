@@ -11,7 +11,7 @@ A zombie shooter in two editions, one repository.
 
 ## Layout
 ```
-index.html  404.html  download.html  css/  js/  images/    the browser game (served as-is)
+index.html  404.html  download.html  privacy.html terms.html cookies.html licenses.html  css/  js/  images/    the browser game + legal pages
 unity/                                                    the Unity project (copy unity/Assets/Zombified into an HDRP project)
 .github/workflows/pages.yml                               builds the site + the PC download zip, deploys to GitHub Pages
 CNAME                                                     zombified.jymer1102.com
@@ -25,9 +25,18 @@ The **DOWNLOAD PC EDITION** button on the menu serves `downloads/Zombified-Unity
 4. Push to `main` (or run the workflow from the Actions tab).
 
 ## Browser edition
-Controls (all of them can be changed in Settings > Keybinds): WASD move - Shift sprint - Ctrl or C crouch (tap = crouch and stay, hold = prone and stay, press again = stand, while sprinting = slide) - Space jump - LMB fire - RMB aim - R reload - 1/2/3 (or wheel) knife/pistol/rifle - Q grenade - F flashlight - E interact - `[` `]` brightness - Esc pause.
-URL options: `?q=low|medium|high`, `?level=1..5`.
+**25 levels (nights)** on one city map. A boss every 5 levels (5, 10, 15, 20) and a giant titan on level 25 that throws and flips cars and tears buildings apart when you hide in them. Between nights there is a 30 second day to get ready (the **N** key skips it). Zombies get knives after level 10 and riot shields after level 15.
+
+Weapons: knife (level 1), pistol (2), pump shotgun (5), assault rifle (10). **Stores open at level 15** and sell only the sniper rifle ($15,000), RPG ($30,000) and minigun ($45,000) plus ammo refills for them. Max carried: sniper 7, RPG 3, grenades 8. Health only comes from medkits.
+
+Stealth: crouch (and turn the flashlight off) and zombies only notice you within 10 feet; shooting or attacking gives you away. Zombies cannot hit you through walls.
+
+Controls are listed under **CONTROLS** on the main menu and the pause menu, and can all be changed in Settings > Keybinds. Crouch / prone / slide share one key (**Ctrl** by default). Mouse wheel switches weapons (one slot per 0.18 s).
+URL options: `?q=low|medium|high`, `?level=1..25`.
 Three.js loads from the jsDelivr CDN; if a school filter blocks it, vendor it (see "Vendoring Three.js" below).
+
+### Analytics (optional) and legal pages
+`js/consent.js` shows the cookie banner. Analytics is off until the player accepts, and nothing loads at all until you paste a Google Analytics 4 Measurement ID into `GA_MEASUREMENT_ID` at the top of that file. Legal pages: `privacy.html`, `terms.html`, `cookies.html`, `licenses.html`, `LICENSE`. The copyright year in every footer updates itself each year. `js/guard.js` blocks unapproved embedding (approved sites go in its `ALLOWED` list); `robots.txt`, `sitemap.xml`, `llms.txt` and `.well-known/security.txt` are served from the site root.
 
 Ray tracing is impossible in browsers (WebGL / WebGPU have no hardware ray-tracing API), so the browser edition fakes reflections; the PC edition has the real thing.
 
