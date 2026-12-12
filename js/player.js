@@ -4,9 +4,28 @@ import { clamp, lerp, damp, rand, smooth, DEG, TAU } from './util.js';
 import { FH } from './world.js';
 import { WEAPONS, randomCone, ammoRoom } from './combat.js';
 import { WEAPON_ORDER, UNLOCK, STORE_OPEN, AMMO_LABEL, GUN_LABEL } from './config.js';
-import { Binds } from './keys.js';
+import { Binds, isReserved } from './keys.js';
 
 const EYE = [1.62, 1.0, 0.45], HEIGHT = [1.8, 1.15, 0.6];
+// Knife slash: wind-up (blade pulled back and up), a fast diagonal cut that is at full speed when it connects, follow-through, then a smooth return to rest.
+// The poses are [time 0..1, px, py, pz, ex, ey, ez]: position / rotation offsets from the rest pose. A spline runs smoothly through them (no sudden stops
+// between poses); `d` (+1 / -1) mirrors the cut so the slashes alternate left-to-right and right-to-left.
+const SWING_TIME = 0.4, SWING_HIT = 0.2;   // seconds for the whole slash / when the blade connects (the middle of the cut)
+const SWING_KEYS = [[0, 0, 0, 0, 0, 0, 0], [0.25, 0.11, 0.06, 0.07, -0.3, -0.85, -0.55], [0.45, 0, -0.01, -0.15, 0.12, 0, 0.35], [0.62, -0.15, -0.07, -0.1, 0.42, 1.05, 0.85], [1, 0, 0, 0, 0, 0, 0]];
+const _sw = [0, 0, 0, 0, 0, 0];
+/** offsets of the knife at slash progress u (0..1): a cubic Hermite spline through SWING_KEYS; returns a shared array [px, py, pz, ex, ey, ez] */
+function swingPose(u, d) {
+  const K = SWING_KEYS; let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++;
+  const a = K[i], b = K[i + 1], h = b[0] - a[0], t = clamp((u - a[0]) / h, 0, 1), t2 = t * t, t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+  for (let j = 0; j < 6; j++) {
+    const pa = a[j + 1], pb = b[j + 1];
+    const ma = i === 0 ? 0 : (pb - K[i - 1][j + 1]) / (b[0] - K[i - 1][0]), mb = i + 2 >= K.length ? 0 : (K[i + 2][j + 1] - pa) / (K[i + 2][0] - a[0]);   // slopes; zero at both ends = starts and ends at rest
+    _sw[j] = h00 * pa + h10 * h * ma + h01 * pb + h11 * h * mb;
+  }
+  _sw[0] *= d; _sw[4] *= d; _sw[5] *= d;   // x, yaw and roll mirror with the slash direction
+  return _sw;
+}
 const SLIDE_T = 1.05;                 // seconds a slide lasts (was 0.85)
 const STAMINA_COOLDOWN = 3;          // seconds after the stamina runs out before it starts to refill
 export const GRENADE_MAX = 8;
@@ -66,17 +85,22 @@ export class Player {
     if (this.stance > 0) { this.standReq = true; this.ctrlConsumed = true; } else this.stance = 1;
   }
   bind() {
+    // While you are playing, every key except the top row (Esc, F1-F12 ...) belongs to the game: it is never allowed to do what it normally does
+    // in the browser or the OS (Ctrl+S / Ctrl+P / Ctrl+F, Alt, Tab, Backspace, Space scrolling, '/' quick find ...). Fullscreen + keyboard lock (main.js) covers
+    // the few that a web page can not cancel (Ctrl+W, Win key ...).
     addEventListener('keydown', (e) => {
-      if (!this.locked) return; if (e.code === 'Tab' || e.code.startsWith('Control') || e.code === 'Space') e.preventDefault(); if (e.repeat) return;
+      if (!this.locked) return; if (!isReserved(e.code)) e.preventDefault(); if (e.repeat) return;
       this.keys[e.code] = true; this.press(e.code);
     });
-    addEventListener('keyup', (e) => { this.keys[e.code] = false; this.release(e.code); });
-    addEventListener('mousedown', (e) => { if (!this.locked) return; const c = 'Mouse' + e.button; if (e.button > 0 || this.binds.actionsFor(c).length) e.preventDefault(); this.keys[c] = true; this.press(c); });
-    addEventListener('mouseup', (e) => { const c = 'Mouse' + e.button; this.keys[c] = false; this.release(c); });
+    addEventListener('keyup', (e) => { if (this.locked && !isReserved(e.code)) e.preventDefault(); this.keys[e.code] = false; this.release(e.code); });
+    addEventListener('keypress', (e) => { if (this.locked) e.preventDefault(); });
+    addEventListener('mousedown', (e) => { if (!this.locked) return; const c = 'Mouse' + e.button; e.preventDefault(); this.keys[c] = true; this.press(c); });   // also stops the side buttons from going back / forward
+    addEventListener('mouseup', (e) => { if (this.locked) e.preventDefault(); const c = 'Mouse' + e.button; this.keys[c] = false; this.release(c); });
+    addEventListener('auxclick', (e) => { if (this.locked) e.preventDefault(); });
     addEventListener('contextmenu', (e) => { if (this.locked) e.preventDefault(); });
     addEventListener('mousemove', (e) => { if (!this.locked) return; const s = 0.0011 * this.sens * clamp(this.g.camera.fov / 78, 0.18, 1); this.yaw -= clamp(e.movementX, -120, 120) * s; this.pitch = clamp(this.pitch - clamp(e.movementY, -120, 120) * s, -1.48, 1.48); this.lookX = e.movementX; this.lookY = e.movementY; });
     this.wheelAt = 0;
-    addEventListener('wheel', (e) => { if (!this.locked || !e.deltaY) return; const now = performance.now(); if (now < this.wheelAt) return; this.wheelAt = now + 180; this.cycle(e.deltaY > 0 ? 1 : -1); }, { passive: true });   // one slot per 0.18 s
+    addEventListener('wheel', (e) => { if (!this.locked) return; e.preventDefault(); if (!e.deltaY) return; const now = performance.now(); if (now < this.wheelAt) return; this.wheelAt = now + 180; this.cycle(e.deltaY > 0 ? 1 : -1); }, { passive: false });   // one slot per 0.18 s (not passive: Ctrl + wheel must not zoom the page)
     addEventListener('blur', () => { this.keys = {}; this.ctrlHeld = false; });
   }
 
@@ -104,7 +128,8 @@ export class Player {
     // z-axis cylinder (z is forward, like part())
     const cyl = (grp, r, len, x, y, z, mat, rTop = r) => { const geo = new THREE.CylinderGeometry(rTop, r, len, 14); geo.rotateX(-Math.PI / 2); const m = new THREE.Mesh(geo, mat); m.position.set(x, y, -z); grp.add(m); return m; };
     const wood = std(0x6a4524, 0.05, 0.7), olive = std(0x4a5a34, 0.4, 0.55), redM = std(0xb02a18, 0.3, 0.45);
-    const mk = (name, hip, ads, hipRot, aim) => { const g = new THREE.Group(); g.visible = false; this.vmScene.add(g); this.vm[name] = { g, hip: new THREE.Vector3(...hip), ads: new THREE.Vector3(...ads), rot: new THREE.Vector3(...hipRot), canAim: aim }; return g; };
+    // hip / ads: where the weapon sits (x right, y up, z forward is negative) when held at the hip / when aiming; hipRot / adsRot: its rotation in those two poses
+    const mk = (name, hip, ads, hipRot, aim, adsRot = [0, 0, 0]) => { const g = new THREE.Group(); g.visible = false; this.vmScene.add(g); this.vm[name] = { g, hip: new THREE.Vector3(...hip), ads: new THREE.Vector3(...ads), rot: new THREE.Vector3(...hipRot), adsRot: new THREE.Vector3(...adsRot), canAim: aim }; return g; };
 
     { // ---- PISTOL: slide with serrations, ejection port, rails, checkered grip, 3-dot sights ----
       const g = mk('pistol', [0.17, -0.17, -0.34], [0, -0.078, -0.27], [0, 0, 0], true);
@@ -173,7 +198,7 @@ export class Player {
       const mz = new THREE.Object3D(); mz.position.set(0, 0.008, -1.26); g.add(mz); this.vm.sniper.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0.03, 0.02, -0.14); g.add(ej); this.vm.sniper.eject = ej; this.vm.sniper.bolt = bolt;
     }
     { // ---- RPG: olive launch tube with flared rear, grips, flip-up sight and the rocket sticking out of the front ----
-      const g = mk('rpg', [0.19, -0.2, -0.28], [0, -0.095, -0.26], [0, 0, 0], true), rocket = new THREE.Group(); g.add(rocket);
+      const g = mk('rpg', [0.19, -0.2, -0.28], [0.26, -0.16, -0.02], [0, 0, 0], true, [0.04, 0.08, 0]), rocket = new THREE.Group(); g.add(rocket);   // aiming: the tube lies on your right shoulder (its rear end is behind the camera), turned a little inward
       cyl(g, 0.043, 0.95, 0, 0, 0.32, olive); cyl(g, 0.065, 0.16, 0, 0, -0.2, olive, 0.043); cyl(g, 0.05, 0.03, 0, 0, 0.8, black);                                    // tube, rear flare, front band
       part(g, 0.05, 0.05, 0.05, 0, 0.012, -0.28, black); part(g, 0.03, 0.1, 0.04, 0, -0.085, 0.14, black, 0.3); part(g, 0.03, 0.09, 0.036, 0, -0.08, 0.46, black); part(g, 0.036, 0.04, 0.14, 0, -0.045, 0.3, steel);   // pad, grips, trigger group
       part(g, 0.01, 0.05, 0.03, 0.0, 0.075, 0.28, steel); part(g, 0.004, 0.02, 0.004, 0.0, 0.1, 0.28, steelLt); part(g, 0.01, 0.04, 0.03, 0.0, 0.07, 0.62, steel); part(g, 0.004, 0.018, 0.004, 0, 0.09, 0.62, steelLt);        // rear + front sights
@@ -182,7 +207,7 @@ export class Player {
       const mz = new THREE.Object3D(); mz.position.set(0, 0, -1.0); g.add(mz); this.vm.rpg.muzzle = mz; const ej = new THREE.Object3D(); ej.position.set(0, 0, 0.3); g.add(ej); this.vm.rpg.eject = ej; this.vm.rpg.rocket = rocket;
     }
     { // ---- MINIGUN: six rotating barrels, housing, ammo can, carry handle ----
-      const g = mk('minigun', [0.17, -0.225, -0.34], [0.03, -0.12, -0.3], [0, 0, 0], true), spinG = new THREE.Group(); spinG.position.set(0, 0, -0.52); g.add(spinG);
+      const g = mk('minigun', [0.17, -0.225, -0.34], [0.14, -0.205, -0.42], [0, 0, 0], true), spinG = new THREE.Group(); spinG.position.set(0, 0, -0.52); g.add(spinG);
       part(g, 0.13, 0.12, 0.34, 0, 0, 0.08, steel); part(g, 0.1, 0.03, 0.2, 0, 0.075, 0.1, black); part(g, 0.04, 0.05, 0.2, 0, 0.1, 0.1, steelLt); cyl(g, 0.045, 0.16, 0, 0, 0.35, black);
       part(g, 0.14, 0.12, 0.18, -0.12, -0.1, 0.08, olive); part(g, 0.032, 0.1, 0.04, 0, -0.1, 0.0, black, 0.25); part(g, 0.032, 0.09, 0.04, 0.0, -0.09, 0.2, black);
       for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; const b = cyl(spinG, 0.011, 0.62, Math.cos(a) * 0.04, Math.sin(a) * 0.04, 0.0, steelLt); b.position.z = 0.0; }
@@ -199,7 +224,7 @@ export class Player {
   equip(name) { if (!this.owned[name] || this.cur === name) return; if (this.cur !== 'knife') this.prev = this.cur; this.cur = name; this.reloading = 0; this.raise = 0; this.reloadAnim = 0; this.g.audio.play('click', { vol: 0.25, rate: 1.4 }); }
   cycle(d) { const order = WEAPON_ORDER.filter((k) => this.owned[k]); const i = order.indexOf(this.cur); this.equip(order[(i + d + order.length) % order.length]); }
   unlock(name) { if (this.owned[name]) return; this.owned[name] = true; if (START_AMMO[name]) this.ammo[name] = { ...START_AMMO[name] }; this.equip(name); }
-  /** weapons come with the level: knife 1, pistol 2, rifle 5, pump shotgun 10, sniper 15, RPG 20. Returns the ones that were just handed out. */
+  /** weapons come with the wave: knife 1, pistol 2, pump shotgun 5, assault rifle 10 (the rest is bought in the store). Returns the ones that were just handed out. */
   grantForLevel(level) { const got = []; for (const w of WEAPON_ORDER) if (level >= UNLOCK[w] && !this.owned[w]) { this.unlock(w); got.push(w); } if (got.length) this.cur = got[got.length - 1]; return got; }
   snapshot() { return { owned: { ...this.owned }, ammo: JSON.parse(JSON.stringify(this.ammo)), grenades: this.grenades }; }
   restore(sn) { if (!sn) return; this.owned = { knife: true, ...sn.owned }; this.ammo = JSON.parse(JSON.stringify(sn.ammo || {})); for (const w of WEAPON_ORDER) if (this.owned[w] && START_AMMO[w] && !this.ammo[w]) this.ammo[w] = { ...START_AMMO[w] }; this.grenades = clamp(sn.grenades ?? 2, 0, GRENADE_MAX); const best = WEAPON_ORDER.filter((k) => this.owned[k]).pop(); this.cur = best || 'knife'; }
@@ -216,10 +241,15 @@ export class Player {
 
   /** an attack gives you away: zombies within `r` metres notice you and go for you for the next few seconds */
   reveal(r) { this.revealR = this.revealT > 0 ? Math.max(this.revealR, r) : r; this.revealT = 8; }
+  /** the half-angle (degrees) of the cone the next shot can land in: used by shoot() and by the crosshair, so the HUD shows the real spread */
+  currentSpread(W = WEAPONS[this.cur]) {
+    if (!W || W.melee) return 0;
+    return (W.spread + this.bloom + W.moveSpread * clamp(this.vel.length() / 7.2, 0, 1) + (this.grounded ? 0 : 3)) * (this.stance ? 0.7 : 1) * (this.keys.aim ? (this.cur === 'sniper' ? 0.08 : 0.35) : 1);
+  }
   shoot(W) {
     this.reveal(W.noise);
     const g = this.g, cam = g.camera, A = this.ammo[this.cur]; A.clip--;
-    cam.getWorldDirection(this.fwd); const sp = (W.spread + this.bloom + W.moveSpread * clamp(this.vel.length() / 7.2, 0, 1) + (this.grounded ? 0 : 3)) * (this.stance ? 0.7 : 1) * (this.keys.aim ? (this.cur === 'sniper' ? 0.08 : 0.35) : 1);
+    cam.getWorldDirection(this.fwd); const sp = this.currentSpread(W);
     this.curSpread = sp; const vm = this.vm[this.cur]; vm.muzzle.getWorldPosition(this.muzzleWorld); this.muzzleWorld.applyMatrix4(cam.matrixWorld);
     const res = { hit: false, killed: false, head: false };
     if (W.rocket) { const dir = randomCone(this.fwd.x, this.fwd.y, this.fwd.z, sp, new THREE.Vector3()); g.combat.fireRocket(this.muzzleWorld, dir, W); const back = this.fwd.clone().multiplyScalar(-1); g.gore.smoke.burst(cam.position.x + back.x * 0.6, cam.position.y - 0.25, cam.position.z + back.z * 0.6, back, 14, 1, 5, 60, 0.4, 0.9, 0.8, 1.6); g.gore.fire.burst(cam.position.x + back.x * 0.5, cam.position.y - 0.25, cam.position.z + back.z * 0.5, back, 4, 2, 6, 40, 0.3, 0.6, 0.15, 0.3); }
@@ -261,7 +291,7 @@ export class Player {
     }
   }
   melee(W) {
-    const g = this.g; this.reveal(12); g.zombies.noise(this.x, this.z, 12); this.nextFire = g.time + 1 / W.rate; this.swing = 0; this.swingDir *= -1; g.audio.play('knife', { vol: 0.7, rate: rand(0.9, 1.15) }); this.pendingMelee = g.time + 0.12;
+    const g = this.g; this.reveal(12); g.zombies.noise(this.x, this.z, 12); this.nextFire = g.time + 1 / W.rate; this.swing = 0; this.swingDir *= -1; g.audio.play('knife', { vol: 0.7, rate: rand(0.9, 1.15) }); this.pendingMelee = g.time + SWING_HIT;
   }
   doMelee() {
     const g = this.g, W = WEAPONS.knife, cam = g.camera, d = new THREE.Vector3(); cam.getWorldDirection(d); const r = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion); let best = null;
@@ -302,7 +332,7 @@ export class Player {
     if (!it) return ''; const key = `[${this.binds.label('interact')}]  `;
     if (it.kind === 'pickup') { const t = it.k.type, why = this.cannotTake(t); return why ? `${AMMO_LABEL[t]} - ${why}` : key + `PICK UP ${AMMO_LABEL[t]} (+${this.fits(t, it.k.amount)})`; }
     const s = it.s, st = this.shopState(s), W = GUN_LABEL[s.item];
-    if (st === 'closed') return 'STORE OPENS AT LEVEL ' + STORE_OPEN;
+    if (st === 'closed') return 'STORE OPENS AT WAVE ' + STORE_OPEN;
     if (st === 'buy') return key + `BUY ${W}  $${s.price.toLocaleString('en-US')}`;
     if (st === 'full') return `${W} - AMMO FULL`;
     return key + `REFILL ${AMMO_LABEL[s.item]} (+${this.fits(s.item, s.ammoAmount)})  $${this.priceFor(s).toLocaleString('en-US')}`;
@@ -319,7 +349,7 @@ export class Player {
       g.audio.play('pickup', { vol: 0.6, jitter: false }); return;
     }
     const s = it.s, st = this.shopState(s);
-    if (st === 'closed') { g.hud.popup('THE STORE OPENS AT LEVEL ' + STORE_OPEN, '#ff5030'); return; }
+    if (st === 'closed') { g.hud.popup('THE STORE OPENS AT WAVE ' + STORE_OPEN, '#ff5030'); return; }
     if (st === 'full') { g.hud.popup('AMMO FULL - NOT CHARGED', '#ffb040'); return; }   // nothing is taken from your money
     if (st === 'buy') {
       if (g.score < s.price) { g.hud.popup('NOT ENOUGH MONEY ($' + s.price.toLocaleString('en-US') + ')', '#ff5030'); return; }
@@ -386,14 +416,14 @@ export class Player {
     for (const k of Object.keys(this.vm)) this.vm[k].g.visible = k === this.cur;
     const vm = this.vm[this.cur]; if (this.cur === 'rpg') vm.rocket.visible = A.clip > 0 && !(this.reloadAnim > 0.15 && this.reloadAnim < 0.85);
     this.kick = damp(this.kick, 0, 13, dt); this.aim = vm.canAim && this.keys.aim && this.reloading <= 0 && !this.sprinting ? Math.min(1, this.aim + dt * 9) : Math.max(0, this.aim - dt * 9);
-    this.raise = Math.min(1, this.raise + dt * 3.2); if (this.reloadAnim > 0) { this.reloadAnim += dt / this.reloadTotal; if (this.reloadAnim >= 1) this.reloadAnim = 0; } if (this.swing < 1) this.swing = Math.min(1, this.swing + dt * 4.5);
+    this.raise = Math.min(1, this.raise + dt * 3.2); if (this.reloadAnim > 0) { this.reloadAnim += dt / this.reloadTotal; if (this.reloadAnim >= 1) this.reloadAnim = 0; } if (this.swing < 1) this.swing = Math.min(1, this.swing + dt / SWING_TIME);
     this.swayX = damp(this.swayX, clamp(-(this.lookX || 0) * 0.0035, -0.04, 0.04), 10, dt); this.swayY = damp(this.swayY, clamp((this.lookY || 0) * 0.0035, -0.04, 0.04), 10, dt); this.lookX = this.lookY = 0;
     const moving = this.grounded && this.vel.length() > 0.5; if (moving) this.bobT += dt * (this.sprinting ? 12 : 8); const bob = moving ? (1 - this.aim * 0.85) * (this.sprinting ? 1.6 : 1) : 0;
     const p = vm.hip.clone().lerp(vm.ads, this.aim); p.x += this.swayX * (1 - this.aim * 0.7) + Math.sin(this.bobT) * 0.006 * bob; p.y += this.swayY * (1 - this.aim * 0.7) - Math.abs(Math.cos(this.bobT)) * 0.008 * bob; p.z += this.kick * 0.045;
-    const e = vm.rot.clone().multiplyScalar(1 - this.aim); e.x += this.kick * 0.08 + this.swayY * 1.2; e.y += this.swayX * 1.2;
+    const e = vm.rot.clone().lerp(vm.adsRot, this.aim); e.x += this.kick * 0.08 + this.swayY * 1.2; e.y += this.swayX * 1.2;
     const ra = 1 - this.raise, rs = ra * ra * (3 - 2 * ra); p.x += 0.02 * rs; p.y -= 0.22 * rs; p.z += 0.06 * rs; e.x -= 0.61 * rs; e.z += 0.2 * rs;
     if (this.reloadAnim > 0) { const s = Math.sin(this.reloadAnim * Math.PI); p.x -= 0.03 * s; p.y -= 0.13 * s; p.z += 0.03 * s; e.x -= 0.49 * s; e.y += 0.17 * s; e.z += 0.66 * s; }
-    if (this.swing < 1) { const s = Math.sin(this.swing * Math.PI); p.x += this.swingDir * 0.12 * (this.swing - 0.5) * -2; p.y += 0.02 * s; p.z -= 0.14 * s; e.x += 0.35 * s; e.y += this.swingDir * 1.2 * (this.swing - 0.5) * 2; e.z += this.swingDir * 0.87 * s; }
+    if (this.swing < 1) { const q = swingPose(this.swing, this.swingDir); p.x += q[0]; p.y += q[1]; p.z += q[2]; e.x += q[3]; e.y += q[4]; e.z += q[5]; }
     if (this.sprinting && this.aim < 0.1) { p.x += 0.03; p.y -= 0.05; e.x -= 0.2; e.y += 0.38; }
     vm.g.position.copy(p); vm.g.rotation.set(e.x, e.y, e.z);
     // pump-action: the foregrip slides after the shot (with its own sound); bolt-action: the bolt handle is worked
