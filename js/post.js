@@ -36,6 +36,11 @@ export class Post {
     if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.42, 0.7, 0.88); this.composer.addPass(this.bloom); }
     this.grade = new ShaderPass(GradeShader); this.composer.addPass(this.grade); this.composer.addPass(new OutputPass());
   }
+  /** the graphics preset changed while playing: throw the old composer away and build the one the new preset wants */
+  rebuild() {
+    if (this.composer) { try { this.composer.dispose(); } catch (e) { /* older three.js: the targets are collected with the composer */ } }
+    this.composer = null; this.bloom = null; this.grade = null; this.build();
+  }
   setSize(w, h, pr) { if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h); } }
   render(dt, t) {
     const r = this.r;
