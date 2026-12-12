@@ -43,18 +43,23 @@ export class Hud {
   health(hp, max) { this.set('hp', String(Math.max(0, Math.round(hp)))); const p = hp / max; this.e.hp.style.color = p < 0.3 ? '#e02020' : ''; this.persist = p < 0.5 ? (0.55 * (1 - p / 0.5)) : 0; }
   ammo(a, sub, empty) { this.set('ammo', a, 'innerHTML'); this.set('wname', sub); this.e.ammo.style.color = empty ? '#e02020' : ''; }
   grenades(n, max = 8) { this.set('gren', 'GRENADES  x' + n + ' / ' + max); }
-  stats(level, kills, need, score, boss) { this.set('level', 'LEVEL ' + level + ' / 25'); this.set('kills', boss || 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
+  stats(level, kills, need, score, boss) { this.set('level', 'WAVE ' + level + ' / 25'); this.set('kills', boss || 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
   stealth(on) { if (this.cache.hid !== on) { this.cache.hid = on; this.e.hid.classList.toggle('hidden', !on); } }
   stamina(p, cooling = false) { const v = Math.round(clamp(p, 0, 1) * 100) / 100; if (this.cache.st !== v) { this.cache.st = v; this.e.stam.style.transform = `scaleX(${v})`; } if (this.cache.cool !== cooling) { this.cache.cool = cooling; this.e.stamb.classList.toggle('cool', cooling); } }
-  // Scoped weapons (assault rifle, sniper): while aiming down the sights the crosshair is gone and only the red dot is left; the sniper also shows the scope overlay.
-  spread(deg, ads, knife, scoped = false, scopeAmt = 0) {
-    const px = Math.round(6 + deg * 22); if (px !== this.lastSpread) { this.lastSpread = px; this.e.cross.style.setProperty('--gap', px + 'px'); }
-    this.e.cross.style.opacity = scoped ? 0 : knife ? 0.5 : ads ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife);
-    if (this.cache.dot !== scoped) { this.cache.dot = scoped; this.e.dot.style.display = scoped ? 'block' : 'none'; }
+  // Crosshair. The four arrows sit a bit further apart than they used to and open up with the weapon's spread.
+  // Pump shotgun: a ring shows the real pellet cone (the spread angle projected onto the screen), and the arrows sit on that ring.
+  // Scoped weapons (assault rifle, sniper): while aiming down the sights the crosshair is gone; the rifle shows a red dot, the sniper the scope overlay.
+  spread(deg, ads, knife, scoped = false, scopeAmt = 0, cur = '') {
+    const shotgun = cur === 'shotgun' && !knife; let gap;
+    if (shotgun && this.camera) { const fov = this.camera.fov * Math.PI / 180, r = Math.tan(deg * Math.PI / 180) / Math.tan(fov / 2) * innerHeight / 2; gap = Math.max(14, Math.round(r)); this.e.cross.style.setProperty('--ring', gap + 'px'); }
+    else gap = Math.round(10 + deg * 26);
+    if (gap !== this.lastSpread) { this.lastSpread = gap; this.e.cross.style.setProperty('--gap', gap + 'px'); }
+    this.e.cross.style.opacity = scoped ? 0 : knife ? 0.5 : ads && !shotgun ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife); this.e.cross.classList.toggle('shotgun', shotgun);
+    const dot = scoped && cur !== 'sniper'; if (this.cache.dot !== dot) { this.cache.dot = dot; this.e.dot.style.display = dot ? 'block' : 'none'; }
     const sa = Math.round(scopeAmt * 20) / 20; if (this.cache.scope !== sa) { this.cache.scope = sa; this.e.scope.style.opacity = sa; }
   }
-  /** the daylight break between two nights */
-  day(on, secs, label) { if (this.cache.dayOn !== on) { this.cache.dayOn = on; this.e.daybox.classList.toggle('hidden', !on); } if (on) { const t = 'NEXT NIGHT IN ' + Math.max(0, Math.ceil(secs)) + 's'; if (this.cache.dayT !== t) { this.cache.dayT = t; this.e.daytime.textContent = t; } if (this.cache.dayK !== label) { this.cache.dayK = label; this.e.skip.textContent = 'SKIP DAY  [' + label + ']'; } } }
+  /** the daylight break between two waves */
+  day(on, secs, label) { if (this.cache.dayOn !== on) { this.cache.dayOn = on; this.e.daybox.classList.toggle('hidden', !on); } if (on) { const t = 'NEXT WAVE IN ' + Math.max(0, Math.ceil(secs)) + 's'; if (this.cache.dayT !== t) { this.cache.dayT = t; this.e.daytime.textContent = t; } if (this.cache.dayK !== label) { this.cache.dayK = label; this.e.skip.textContent = 'SKIP DAY  [' + label + ']'; } } }
   // ---- minimap (top right): the streets and buildings, the stores, you, and the boss when it is out ----
   minimapStatic(world) {
     const c = this.mmStatic.getContext('2d'), S = 1.7, X = (x) => 85 - x * S, Z = (z) => 85 - z * S; c.clearRect(0, 0, 170, 170);
