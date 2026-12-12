@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zombified - free browser zombie shooter | jymer1102 LLC</title>
+<title>Zombified</title>
 <script src="js/guard.js"></script>
-<meta name="description" content="Zombified is a free browser zombie shooter: 25 nights, 6 weapons, bosses, a giant final boss, day and night cycle. No download. By jymer1102 LLC.">
+<script src="js/device.js"></script>
+<meta name="description" content="Zombified is a free browser zombie shooter: 25 waves, 6 weapons, bosses, a giant final boss, day and night cycle. No download. By jymer1102 LLC.">
 <link rel="canonical" href="https://zombified.jymer1102.com/">
-<meta property="og:type" content="website"><meta property="og:title" content="Zombified - free browser zombie shooter"><meta property="og:description" content="Survive 25 nights of zombies, bosses and a final titan. Plays in your browser, no download.">
+<meta property="og:type" content="website"><meta property="og:title" content="Zombified"><meta property="og:description" content="Survive 25 waves of zombies, bosses and The Unforsaken. Plays in your browser, no download.">
 <meta property="og:url" content="https://zombified.jymer1102.com/"><meta property="og:site_name" content="Zombified"><meta name="twitter:card" content="summary">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoGame","name":"Zombified","url":"https://zombified.jymer1102.com/","description":"A free single-player zombie shooter that runs in the browser: 25 levels, six weapons, bosses and a day and night cycle.","genre":["Shooter","Horror","Survival"],"playMode":"SinglePlayer","applicationCategory":"Game","operatingSystem":"Any (modern desktop web browser with WebGL)","contentRating":"Mature: graphic violence and gore","publisher":{"@type":"Organization","name":"jymer1102 LLC","email":"dev@jymer1102.com"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoGame","name":"Zombified","url":"https://zombified.jymer1102.com/","description":"A free single-player zombie shooter that runs in the browser: 25 waves, six weapons, bosses and a day and night cycle.","genre":["Shooter","Horror","Survival"],"playMode":"SinglePlayer","applicationCategory":"Game","operatingSystem":"Any (modern desktop web browser with WebGL)","contentRating":"Mature: graphic violence and gore","publisher":{"@type":"Organization","name":"jymer1102 LLC","email":"dev@jymer1102.com"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <meta name="theme-color" content="#0a0505">
 <link rel="icon" type="image/png" href="images/favicon/favicon.png">
 <link rel="apple-touch-icon" href="images/favicon/favicon.png">
@@ -22,7 +23,7 @@
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
 } }
 </script>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js">
+<script>if (!window.__ZOMBIFIED_NO_KBM) document.head.insertAdjacentHTML('beforeend', '<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js">');</script>   <!-- not for phones / tablets: see js/device.js -->
 <script src="js/consent.js" defer></script>
 <script src="js/legal.js" defer></script>
 </head>
@@ -32,15 +33,21 @@
 <!-- HUD -->
 <div id="hud" class="hidden">
   <div id="darkv"></div><div id="bloodv"></div><div id="pulsev"></div><div id="splats"></div>
-  <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
-  <div id="scope"></div><div id="reddot"></div>
+  <div id="crosshair"><i class="ring"></i><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i></div>
+  <div id="scope"><svg viewBox="0 0 556 556" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g transform="translate(278 278) scale(1.19) translate(-277 -275)" fill="none" stroke="#0a0a0a" stroke-linecap="butt">
+    <circle cx="277" cy="275" r="228" stroke-width="7"/>
+    <path stroke-width="6" d="M49 275H140M414 275H505M277 412V503"/>
+    <path stroke-width="2" d="M165 275H255M300 275H394M277 298V392"/>
+    <path stroke-width="3" d="M165 252V298M186 257V293M208 263V287M231 268V282M253 271V279M300 271V279M322 268V282M345 263V287M367 257V293M390 252V298M272 300H282M269 322H285M265 345H289M260 368H294M254 390H300"/>
+    <circle cx="277" cy="275" r="5.5" fill="#0a0a0a" stroke="none"/>
+  </g></svg></div><div id="reddot"></div>
   <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
   <div id="numbers"></div><div id="popups"></div>
-  <div id="topleft"><div id="level">LEVEL 1</div><div id="kills">KILLS 0 / 10</div></div>
+  <div id="topleft"><div id="level">WAVE 1</div><div id="kills">KILLS 0 / 10</div></div>
   <div id="score">$ 0</div>
   <div id="stealth" class="hidden">HIDDEN</div>
   <canvas id="minimap" width="170" height="170"></canvas>
-  <div id="daybox" class="hidden"><div id="daytitle">DAYBREAK - GET READY</div><div id="daytime">NEXT NIGHT IN 30s</div><button id="skipday" type="button">SKIP DAY</button></div>
+  <div id="daybox" class="hidden"><div id="daytitle">DAYBREAK - GET READY</div><div id="daytime">NEXT WAVE IN 30s</div><button id="skipday" type="button">SKIP DAY</button></div>
   <div id="bl"><div class="cap">HEALTH</div><div id="hp">100</div><div id="stambg"><div id="stam"></div></div></div>
   <div id="rring"><i></i></div>
   <div id="wbar"></div>
@@ -51,7 +58,7 @@
 
 <!-- Main menu -->
 <div id="menu" class="screen hidden">
-  <h1>ZOMBIFIED</h1><p class="sub">SURVIVE 25 NIGHTS</p>
+  <h1>ZOMBIFIED</h1><p class="sub">SURVIVE 25 WAVES</p>
   <button id="btn-new">NEW GAME</button>
   <button id="btn-cont">CONTINUE</button>
   <button id="btn-controls">CONTROLS</button>
@@ -76,7 +83,7 @@
   <label>Brightness <input id="s-bright" type="range" min="0.5" max="2.5" step="0.05"></label>
   <label>Graphics <select id="s-quality"><option value="auto">Auto</option><option value="low">Low (school PCs)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
   <label class="row"><input id="s-fs" type="checkbox"> Fullscreen on play (keeps Ctrl+W from closing the tab)</label>
-  <h3>KEYBINDS</h3><p class="note">Click a box, then press a key or mouse button. <b>Backspace</b> clears it, <b>Esc</b> cancels. Every action has two slots.</p>
+  <h3>KEYBINDS</h3><p class="note">Click a box, then press a key or mouse button. <b>Backspace</b> clears it, <b>Esc</b> cancels. Every action has two slots. Any key can be used except <b>Esc</b> and the <b>F1-F12</b> row, and while you play the keys you press never trigger browser or device shortcuts. Graphics and every other setting apply instantly.</p>
   <div id="keybinds"></div><button id="btn-keyreset" class="small">RESET KEYBINDS</button>
   <button id="btn-back">BACK</button>
 </div>
@@ -85,6 +92,6 @@
 <div id="clickplay" class="hidden">CLICK TO PLAY</div>
 <div id="loading"><div id="loadtext">Loading Zombified...</div><div id="loadbar"><i></i></div></div>
 <noscript><div class="screen"><h2>JavaScript is required to play Zombified.</h2></div></noscript>
-<script type="module" src="js/main.js"></script>
+<script type="module">if (!window.__ZOMBIFIED_NO_KBM) import('./js/main.js');</script>
 </body>
 </html>
