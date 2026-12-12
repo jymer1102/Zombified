@@ -37,13 +37,27 @@ export function codeLabel(code) {
   if (code.startsWith('Key')) return code.slice(3); if (code.startsWith('Digit')) return code.slice(5); if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
   return code;
 }
-// keys that can never be bound (Escape is pause / cancel, the rest would break the browser or the game)
-export const RESERVED = new Set(['Escape', 'F5', 'F11', 'F12', 'MetaLeft', 'MetaRight', 'ContextMenu']);
+// The top row of the keyboard can never be bound: Esc pauses the game and F1-F12 (plus PrintScreen / ScrollLock / Pause) stay with the browser and the OS.
+// Every other key and mouse button can be bound to any action.
+export const RESERVED = new Set(['Escape', 'PrintScreen', 'ScrollLock', 'Pause']);
+export const isReserved = (code) => !code || code === 'Unidentified' || RESERVED.has(code) || /^F\d{1,2}$/.test(code);
+
+// Every key that is not on the top row. While the game is running (and the browser is fullscreen) these are handed to the game through
+// navigator.keyboard.lock(), so Alt, the Windows key, Ctrl+W & co. do not trigger browser or device shortcuts.
+export const LOCKABLE = (() => {
+  const out = ['Backquote', 'Minus', 'Equal', 'Backspace', 'Tab', 'BracketLeft', 'BracketRight', 'Backslash', 'CapsLock', 'Semicolon', 'Quote', 'Enter', 'IntlBackslash', 'IntlRo', 'IntlYen',
+    'ShiftLeft', 'ShiftRight', 'Comma', 'Period', 'Slash', 'ControlLeft', 'ControlRight', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'Space', 'ContextMenu',
+    'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'NumLock', 'NumpadDivide', 'NumpadMultiply', 'NumpadSubtract', 'NumpadAdd', 'NumpadEnter', 'NumpadDecimal', 'NumpadEqual'];
+  for (let i = 0; i < 26; i++) out.push('Key' + String.fromCharCode(65 + i));
+  for (let i = 0; i < 10; i++) { out.push('Digit' + i); out.push('Numpad' + i); }
+  return out;
+})();
 
 export class Binds {
   constructor(saved) {
     this.map = {}; for (const a of ACTIONS) this.map[a.id] = [a.def[0] || null, a.def[1] || null];
-    if (saved && typeof saved === 'object') for (const a of ACTIONS) { const s = saved[a.id]; if (Array.isArray(s)) this.map[a.id] = [typeof s[0] === 'string' ? s[0] : null, typeof s[1] === 'string' ? s[1] : null]; }
+    const ok = (c) => (typeof c === 'string' && !isReserved(c) ? c : null);   // a saved bind on a top-row key (allowed in older versions) is dropped
+    if (saved && typeof saved === 'object') for (const a of ACTIONS) { const s = saved[a.id]; if (Array.isArray(s)) this.map[a.id] = [ok(s[0]), ok(s[1])]; }
     this.rebuild();
   }
   rebuild() { this.rev = {}; for (const a of ACTIONS) for (const c of this.map[a.id]) if (c) (this.rev[c] || (this.rev[c] = [])).push(a.id); }
@@ -60,6 +74,6 @@ export class Binds {
   }
   reset() { for (const a of ACTIONS) this.map[a.id] = [a.def[0] || null, a.def[1] || null]; this.rebuild(); }
   toJSON() { return this.map; }
-  /** Every keyboard code in use (for navigator.keyboard.lock). */
-  keyboardCodes() { const out = new Set(); for (const a of ACTIONS) for (const c of this.map[a.id]) if (c && !c.startsWith('Mouse')) out.add(c); return [...out]; }
+  /** Every keyboard code that is handed to the game (for navigator.keyboard.lock): all non-top-row keys. */
+  keyboardCodes() { const out = new Set(LOCKABLE); for (const a of ACTIONS) for (const c of this.map[a.id]) if (c && !c.startsWith('Mouse') && !isReserved(c)) out.add(c); return [...out]; }
 }
