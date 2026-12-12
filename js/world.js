@@ -99,7 +99,7 @@ export class World {
     const std = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t ? t.map : null, bumpMap: t ? t.bump : null, bumpScale: o.bump ?? 1.2, roughness: o.r ?? 0.85, metalness: o.m ?? 0, color: o.c ?? 0xffffff });
     m.concrete = std(T.concrete); m.roof = std(T.concrete, { c: 0x777788 }); m.sidewalk = std(T.concrete, { c: 0xe0d8cc, r: 0.8 });
     m.asphalt = std(T.asphalt, { r: 0.42, m: 0.08, bump: 0.8 }); m.brick = std(T.brick, { bump: 2 }); m.plaster = std(T.plaster, { r: 0.95 });
-    m.wood = std(T.wood); m.crate = std(T.crate); m.metal = std(T.metal, { r: 0.45, m: 0.7 }); m.rust = std(T.rust, { r: 0.7, m: 0.4 });
+    m.wood = std(T.wood); m.crate = std(T.crate, { bump: 1.8, r: 0.9 }); m.jersey = std(T.jersey, { r: 0.92, bump: 0.7 }); m.metal = std(T.metal, { r: 0.45, m: 0.7 }); m.rust = std(T.rust, { r: 0.7, m: 0.4 });
     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
     m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
@@ -187,11 +187,17 @@ export class World {
     for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / m, uv.getY(i) * dims[f][1] / m); }
     return g;
   }
+  /** a box whose faces show the crate picture once: the four sides use the left half of the crate texture, the top and bottom the right half */
+  crateGeo(w, h, d) {
+    const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
+    for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k, lid = f === 2 || f === 3; uv.setX(i, lid ? 0.5 + uv.getX(i) * 0.5 : uv.getX(i) * 0.5); }
+    return g;
+  }
   // geometry is batched per material (and per building, so a whole building can be torn off later)
   batch(mat) { const k = this.curB ? mat + '#' + this.curB.id : mat; return this.batches[k] || (this.batches[k] = []); }
   decor(obj) { if (this.curB) { obj.position.x -= this.curB.cx; obj.position.z -= this.curB.cz; this.curB.pivot.add(obj); } else this.group.add(obj); }
   box(mat, cx, cy, cz, w, h, d, o = {}) {
-    const g = this.boxGeo(w, h, d, o.uv || 2);
+    const g = mat === 'crate' ? this.crateGeo(w, h, d) : this.boxGeo(w, h, d, o.uv || 2);
     if (o.rx) g.rotateX(o.rx); if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); this.batch(mat).push(g);
     if (o.collide === false) return null;
     const ry = o.ry || 0, ex = Math.abs(Math.cos(ry)) * w / 2 + Math.abs(Math.sin(ry)) * d / 2, ez = Math.abs(Math.sin(ry)) * w / 2 + Math.abs(Math.cos(ry)) * d / 2;
@@ -321,8 +327,23 @@ export class World {
     }
   }
 
-  crate(x, z, s, y = 0) { this.box('crate', x, y + s / 2, z, s, s, s, { uv: 1, climb: y < 0.5 }); }
-  barrier(x, z, ry) { this.box('concrete', x, 0.4, z, 2.6, 0.8, 0.55, { uv: 1.5, ry, climb: true }); }
+  crate(x, z, s, y = 0, climb = y < 0.5) { this.box('crate', x, y + s / 2, z, s, s, s, { climb }); }
+  /** A New Jersey concrete road barrier: wide base with a small toe, sloped faces, narrow top, two lifting-pin holes on each side. 3 m long, 0.81 m high. */
+  barrier(x, z, ry = 0) {
+    const L = 3.0, H = 0.81, D = 0.56;
+    const half = [[0.31, 0], [0.31, 0.09], [0.19, 0.33], [0.105, 0.8], [0.09, H]];   // right-hand half of the cross-section, bottom to top
+    const pts = half.map(([px, py]) => new THREE.Vector2(px, py)).concat(half.slice().reverse().map(([px, py]) => new THREE.Vector2(-px, py)));
+    const place = (geo) => { geo.rotateY(Math.PI / 2 + ry); geo.translate(x, 0, z); return geo; };
+    const body = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: L, bevelEnabled: false, steps: 1 }); body.translate(0, 0, -L / 2); this.batch('jersey').push(place(body));
+    for (const zz of [-0.62, 0.62]) for (const side of [0, 1]) {                    // lifting-pin holes on the upper slope, both sides
+      const hole = new THREE.CylinderGeometry(0.034, 0.034, 0.022, 10); hole.rotateZ(-Math.PI / 2); hole.rotateZ(0.18); hole.translate(0.146, 0.6, zz);
+      if (side) hole.rotateY(Math.PI); this.batch('dark').push(place(hole));
+    }
+    const ex = Math.abs(Math.cos(ry)) * L / 2 + Math.abs(Math.sin(ry)) * D / 2, ez = Math.abs(Math.sin(ry)) * L / 2 + Math.abs(Math.cos(ry)) * D / 2;
+    const c = this.addCollider({ x0: x - ex, x1: x + ex, y0: 0, y1: H, z0: z - ez, z1: z + ez, surf: 'concrete' });
+    c.climb = true; this.climbables.push({ state: 'rest', cols: [c], prop: true });   // same shape as a car: Zombie.tryClimb() treats both alike
+    return c;
+  }
   barrel(x, z, explosive, y = 0) {
     // every barrel is explosive now: one bullet and it goes up. (the red / grey colour is only a label)
     explosive = true; const mat = (this.rng.chance(0.55) ? this.mats.barrelRed : this.mats.barrelGray);
@@ -399,7 +420,7 @@ export class World {
         case 0: this.crate(px, pz, r.range(0.7, 1.2), y); break;
         case 1: this.box('wood', px, y + 0.4, pz, 1.6, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2, climb: y < 0.5 }); break;
         case 2: this.box('metal', px, y + 1, pz, 1.3, 2, 0.4, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2 }); break;
-        case 3: this.box('crate', px, y + 0.4, pz, 2, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2, climb: y < 0.5 }); break;
+        case 3: { const alongZ = r.chance(0.5); for (const k of [-0.4, 0.4]) this.crate(px + (alongZ ? 0 : k), pz + (alongZ ? k : 0), 0.8, y); break; }   // two crates side by side
         default: this.barrel(px, pz, r.chance(0.3), y);
       }
     }
@@ -419,7 +440,11 @@ export class World {
     this.box('rust', cx, 1.4, cz, 2.6, 2.4, 10.5, { uv: 2 }); this.box('metal', cx, 2.7, cz, 2.5, 0.1, 10.3, { collide: false });
     for (const zz of [-3.6, 3.6]) for (const xx of [-1.3, 1.3]) this.cyl('rubber', cx + xx, 0.5, cz + zz, 0.5, 0.4, { collide: false });
     for (let i = 0; i < 5; i++) { const a = i * 1.2566 + 0.3; this.barrel(cx + Math.cos(a) * 7.5, cz + Math.sin(a) * 7.5, i % 2 === 0); }
-    for (let i = 0; i < 4; i++) this.crate(cx + r.range(-9, 9), cz + r.range(-9, 9), r.range(0.8, 1.3));
+    for (let i = 0; i < 4; i++) { const px = cx + r.range(-9, 9), pz = cz + r.range(-9, 9), s = r.range(0.8, 1.3); if (px > cx + 0.5 && px < cx + 5 && Math.abs(pz - cz) < 2) continue; this.crate(px, pz, s); }
+    // Crate stairs against the east side of the big hull so the roof can be climbed: stacks of 1, 2 and 3 crates, each step 1/3 of the 2.6 m roof height
+    // (one jump is about 1.08 m). Zombies cannot use them.
+    const sc = 2.6 / 3;
+    for (let k = 0; k < 3; k++) for (let n = 0; n <= 2 - k; n++) this.crate(cx + 1.3 + sc * (0.5 + k), cz, sc, sc * n, false);
     this.lamp(cx, 6.5, cz, { power: 2, range: 20, flicker: 'dying', color: 0xffcf9a, ground: true });
   }
 
