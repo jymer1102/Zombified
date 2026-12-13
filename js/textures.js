@@ -1,6 +1,7 @@
 // All textures are generated on a canvas at start-up: no image files to download.
 import * as THREE from 'three';
 import { tfbm, tnoise, noise2, smooth, clamp, Rng, TAU } from './util.js';
+import { skinPixel, facePixel } from './ztex.js';
 
 function paint(size, fn) {
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -102,16 +103,16 @@ function cordTex(size) {
   const c = paint(size, (u, v) => { const w = Math.abs(((v * 26) + Math.sin(u * 30) * 0.15) % 1 - 0.5) * 2, n = tnoise(u, v, 60, 4); h[(v * size | 0) * size + (u * size | 0)] = 1 - w; const k = (0.07 + 0.2 * (1 - w)) * (0.8 + 0.4 * n); return [k * 0.9, k * 1.1, k * 0.8]; });
   return { map: toTex(c), bump: bumpFrom(h, size) };
 }
-// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt
+// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt (the painter lives in ztex.js)
 function zombieSkinTex(size, seed, tone) {
   const h = new Float32Array(size * size);
-  const c = paint(size, (u, v) => {
-    const mott = tfbm(u, v, 5, seed, 5), fine = tnoise(u, v, 120, seed + 3), bruise = smooth(0.55, 0.85, tfbm(u, v, 3, seed + 11, 4)), vein = smooth(0.84, 0.97, ridge(tfbm(u, v, 7, seed + 17, 3))) * smooth(0.3, 0.6, tfbm(u, v, 2, seed + 4, 2));
-    const wn = tfbm(u, v, 4, seed + 31, 4), wound = smooth(0.7, 0.74, wn) * (1 - smooth(0.8, 0.86, wn)), rawc = smooth(0.8, 0.9, wn);
-    let col = mix(tone[0], tone[1], mott * 0.9 + fine * 0.15); col = mix(col, [0.3, 0.17, 0.3], bruise * 0.5); col = mix(col, [0.12, 0.1, 0.22], vein * 0.8);
-    col = mix(col, [0.12, 0.02, 0.03], wound); col = mix(col, [0.45, 0.04, 0.05], rawc * 0.9); col = mix(col, [0.17, 0.12, 0.08], smooth(0.6, 0.9, tfbm(u, v, 4, seed + 41, 4)) * 0.5);
-    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.2 * fine - 0.35 * wound - 0.15 * vein + 0.1 * rawc; return col;
-  });
+  const c = paint(size, (u, v) => { const p = skinPixel(u, v, seed, tone); h[(v * size | 0) * size + (u * size | 0)] = p.h; return p.c; });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// the same skin with a face painted on the front of the head: sunken sockets, bags, hollow cheeks, cracked lips, blood from the eyes and mouth
+function zombieFaceTex(size, seed, tone) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => { const p = facePixel(u, v, seed, tone); h[(v * size | 0) * size + (u * size | 0)] = p.h; return p.c; });
   return { map: toTex(c), bump: bumpFrom(h, size) };
 }
 // shirts: kind 0 = red flannel, 1 = filthy grey tee, 2 = hi-vis work shirt. All torn, blood-soaked, dirty at the hem.
@@ -243,6 +244,7 @@ export function buildTextures(size = 256) {
   T.carPaint = carPaintTex(size, 31, false); T.carRust = carPaintTex(size, 37, true);
   T.gunSteel = gunSteelTex(tiny, 41, false); T.gunSteelLight = gunSteelTex(tiny, 43, true); T.polymer = polymerTex(tiny, 47); T.checker = checkerTex(tiny); T.blade = bladeTex(tiny); T.cord = cordTex(tiny);
   T.zSkin = [zombieSkinTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieSkinTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieSkinTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
+  T.zFace = [zombieFaceTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieFaceTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieFaceTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
   T.zShirt = [shirtTex(sm, 61, 0), shirtTex(sm, 63, 1), shirtTex(sm, 67, 2)]; T.zPants = [jeansTex(sm, 71, true), jeansTex(sm, 73, false)];
   return T;
 }
