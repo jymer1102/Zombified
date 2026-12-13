@@ -5,6 +5,8 @@ import { Rng, clamp, TAU } from './util.js';
 import { ctex, ammoLabelCanvas, barrelLabelCanvas, plaqueCanvas, billboardCanvas, medCanvas } from './textures.js';
 import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_OPEN, STORE_WEAPONS, GUN_LABEL } from './config.js';
 import { ammoRoom } from './combat.js';
+import { CarBody, restPose, qFromEuler, qSlerp, lowestRel, comOffset } from './carphys.js';
+import { chunkTriangles, planChunk, stepChunk } from './shatter.js';
 
 export const FH = 3.3;      // floor height
 export const HALF = 48;     // arena half-size
@@ -76,7 +78,7 @@ export class World {
   constructor(scene, T, S, level, quality) {
     this.scene = scene; this.T = T; this.S = S; this.level = level; this.q = quality; this.game = null;
     this.rng = new Rng(1337 + 91 * 3);            // one fixed city for the whole 25-level campaign (props are re-rolled per level)
-    this.buildings = []; this.curB = null; this.carList = []; this.stores = []; this.spinners = []; this.dropLamps = []; this.billboards = []; this.storeOpen = false; this.ripping = []; this.dayAmt = 0; this.navDirty = false;
+    this.buildings = []; this.curB = null; this.carList = []; this.stores = []; this.spinners = []; this.dropLamps = []; this.billboards = []; this.storeOpen = false; this.ripping = []; this.debris = []; this.debrisFx = 0; this.debrisHurt = 0; this.debrisSnd = 0; this.debrisShake = 0; this.dayAmt = 0; this.navDirty = false;
     this.group = new THREE.Group(); scene.add(this.group);
     this.colliders = []; this.grid = new Map(); this.stamp = 0;
     this.batches = {}; this.mats = this.makeMaterials();
@@ -491,11 +493,11 @@ export class World {
   /** push the car's transform to its meshes, colliders and lamps */
   syncCar(car) {
     const g = car.group, c = Math.cos(car.ry), s = Math.sin(car.ry), flip = Math.abs(car.roll) > 1.5 || Math.abs(car.pitch) > 1.5;
-    g.position.set(car.x, car.y, car.z); g.rotation.set(car.pitch, car.ry, car.roll); g.updateMatrixWorld(true);
+    g.position.set(car.x, car.y, car.z); if (car.qa) g.quaternion.set(car.qa[0], car.qa[1], car.qa[2], car.qa[3]); else g.rotation.set(car.pitch, car.ry, car.roll); g.updateMatrixWorld(true);
     const active = car.state === 'rest' || car.state === 'slide';
     for (const col of car.cols) {
       col.dead = !active; if (!active) continue; const d = col.dim, ex = Math.abs(c) * d.w / 2 + Math.abs(s) * d.d / 2, ez = Math.abs(s) * d.w / 2 + Math.abs(c) * d.d / 2;
-      const px = car.x + d.lx * c + d.lz * s, pz = car.z - d.lx * s + d.lz * c, ly = car.flipped ? 1.6 - d.ly : d.ly; // a flipped car sits on its roof
+      const px = car.x + d.lx * c + d.lz * s, pz = car.z - d.lx * s + d.lz * c, ly = (car.flipped ? 1.6 - d.ly : d.ly) + (car.gy || 0); // a flipped car sits on its roof; gy = height of whatever it is parked on
       col.x0 = px - ex; col.x1 = px + ex; col.z0 = pz - ez; col.z1 = pz + ez; col.y0 = ly - d.h / 2; col.y1 = ly + d.h / 2; this.moveCollider(col);
     }
     const v = this._cv || (this._cv = new THREE.Vector3());
@@ -506,6 +508,7 @@ export class World {
   bumpCar(car, dx, dz, power = 1, flipChance = 0.55) {
     if ((car.state !== 'rest' && car.state !== 'slide') || car.cd > 0) return; car.cd = 0.8; this.setCarLights(car, false);
     const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; const G = this.game, c = Math.cos(car.ry), s = Math.sin(car.ry);
+    if (car.gy > 0.3) { this.releaseCar(car, dx * 4, 2, dz * 4); return; }
     if (Math.random() < flipChance) {
       const along = dx * s + dz * c; car.state = 'flip'; car.t = 0; car.x0 = car.x; car.z0 = car.z; car.fx = dx; car.fz = dz; car.dist = 3 + power * 1.5; car.end = Math.abs(along) > 0.7;
       car.sign = car.end ? Math.sign(along) || 1 : -(Math.sign(dx * c - dz * s) || 1); car.from = car.flipped ? Math.PI : 0; this.syncCar(car);
@@ -524,8 +527,9 @@ export class World {
     for (let rad = 1.5; rad <= 12; rad += 1.5) for (let a = 0; a < 8; a++) { const x = car.x + Math.cos(a * Math.PI / 4) * rad, z = car.z + Math.sin(a * Math.PI / 4) * rad; if (this.carSpotFree(x, z, car.ry, car, 0.1)) { car.x = x; car.z = z; return; } }
   }
   landCar(car, flip) {
-    this.freeSpotFor(car); car.state = 'rest'; car.vx = car.vz = car.vy = 0; car.pitch = car.roll = 0; if (flip) car.flipped = !car.flipped; car.roll = car.flipped ? Math.PI : 0; car.y = car.flipped ? 1.6 : 0; car.cd = 0.5; this.syncCar(car); this.navDirty = true;
-    const G = this.game; if (G) { G.gore.dust.burst(car.x, 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, 0.3, car.z, new THREE.Vector3(0, 1, 0), 14, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); }
+    car.qa = null; car.body = null; if (!(car.gy > 0.3)) { car.gy = 0; this.freeSpotFor(car); }   // a car that came to rest ON something (a roof, another car) stays there
+    car.state = 'rest'; car.vx = car.vz = car.vy = 0; car.pitch = car.roll = 0; if (flip) car.flipped = !car.flipped; car.roll = car.flipped ? Math.PI : 0; car.y = (car.flipped ? 1.6 : 0) + (car.gy || 0); car.cd = 0.5; car.holder = null; this.syncCar(car); this.navDirty = true;
+    const G = this.game; if (G) { G.gore.dust.burst(car.x, car.y + 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, car.y + 0.3, car.z, new THREE.Vector3(0, 1, 0), 14, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); }
   }
   updateCars(dt) {
     const G = this.game; let moving = false;
@@ -541,20 +545,67 @@ export class World {
         if (car.end) { car.pitch = car.sign * ang * (car.from ? -1 : 1); car.roll = car.from ? Math.PI : 0; } else { car.pitch = 0; car.roll = car.from ? Math.PI - car.sign * ang : car.sign * ang; }
         this.syncCar(car); if (t >= 1) { car.x = car.x0 + car.fx * car.dist; car.z = car.z0 + car.fz * car.dist; if (car.end) car.ry += Math.PI; this.landCar(car, true); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: 0.5, z: car.z } }); G.shake(0.3, 0.05); } }
       } else if (car.state === 'thrown') {
-        moving = true; car.age += dt; car.vy -= 20 * dt; car.x += car.vx * dt; car.z += car.vz * dt; car.y += car.vy * dt; car.ry += car.spin * dt; car.roll += car.tumble * dt; this.syncCar(car);
-        const P = G && G.player; if (P && !car.hit && Math.hypot(P.x - car.x, P.z - car.z) < 2.9 && Math.abs(car.y + 0.8 - (P.y + 0.9)) < 2.3) { car.hit = true; G.hurtPlayer(60, car.x, car.z); G.shake(0.6, 0.18); }
-        if (G && car.age > 0.15) for (const z of G.zombies.list) if (z.alive && z.tier !== 'boss' && z.tier !== 'titan' && !car.zset.has(z) && Math.hypot(z.p.x - car.x, z.p.z - car.z) < 2.6 && Math.abs(z.p.y - car.y) < 3) { car.zset.add(z); z.applyHit({ damage: 520, point: { x: z.p.x, y: z.p.y + 1, z: z.p.z }, normal: { x: 0, y: 1, z: 0 }, dir: { x: car.vx * 0.1, y: 0.4, z: car.vz * 0.1 }, zone: 'torso', explosion: true, force: 7 }); }
-        if (car.age > 0.3 && !car.bounced && this.carBlocked(car, car.x, car.z, car.y)) { car.bounced = true; car.vx *= -0.15; car.vz *= -0.15; car.vy = Math.min(car.vy, 0); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: car.y, z: car.z } }); G.shake(0.4, 0.08); G.gore.rubble.burst(car.x, car.y, car.z, new THREE.Vector3(0, 1, 0), 10, 2, 7, 80, 0.04, 0.09, 0.8, 1.6); } }
-        if (car.y <= 0) { car.y = 0; const flip = Math.random() < 0.5; car.roll = 0; car.pitch = 0; car.flipped = false; this.landCar(car, flip); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: 0.5, z: car.z } }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(0.5, 0.2 * Math.max(0.2, 1 - d / 40)); } }
+        moving = true; car.age += dt; car.fxCd = Math.max(0, car.fxCd - dt); car.bounceCd = Math.max(0, car.bounceCd - dt);
+        const b = car.body, px = b.cm[0], pz = b.cm[2];
+        const hard = b.step(dt, this._carGround || (this._carGround = (x, z, y) => this.groundAt(x, z, 0.06, y)));   // a real rigid body: it lands on its corners, bounces, slides, rolls
+        const o = b.origin(); car.x = o[0]; car.y = o[1]; car.z = o[2]; car.qa = b.q; car.vx = b.v[0]; car.vy = b.v[1]; car.vz = b.v[2]; this.syncCar(car);
+        const sp = b.speed(), P = G && G.player;
+        if (P && !car.hit && sp > 5 && Math.hypot(P.x - car.x, P.z - car.z) < 2.9 && Math.abs(car.y + 0.8 - (P.y + 0.9)) < 2.3) { car.hit = true; G.hurtPlayer(60, car.x, car.z); G.shake(0.6, 0.18); }
+        if (G && !car.nokill && car.age > 0.15 && sp > 5) for (const z of G.zombies.list) if (z.alive && z.tier !== 'boss' && z.tier !== 'titan' && !car.zset.has(z) && Math.hypot(z.p.x - car.x, z.p.z - car.z) < 2.6 && Math.abs(z.p.y - car.y) < 3) { car.zset.add(z); z.applyHit({ damage: 520, point: { x: z.p.x, y: z.p.y + 1, z: z.p.z }, normal: { x: 0, y: 1, z: 0 }, dir: { x: car.vx * 0.1, y: 0.4, z: car.vz * 0.1 }, zone: 'torso', explosion: true, force: 7 }); }
+        // walls: it bounces off buildings and props instead of passing through them
+        if (car.bounceCd <= 0 && car.age > 0.12 && sp > 1 && this.carBlocked(car, car.x, car.z, car.y)) {
+          car.bounceCd = 0.25; b.cm[0] = px; b.cm[2] = pz; b.v[0] *= -0.35; b.v[2] *= -0.35; b.w[0] += (Math.random() - 0.5) * 3; b.w[2] += (Math.random() - 0.5) * 3;
+          if (G && car.fxCd <= 0) { car.fxCd = 0.2; G.audio.play('crash', { vol: 1, pos: { x: car.x, y: car.y, z: car.z } }); G.shake(0.4, 0.08); G.gore.rubble.burst(car.x, car.y + 1, car.z, new THREE.Vector3(0, 1, 0), 10, 2, 7, 80, 0.04, 0.09, 0.8, 1.6); }
+        } else if (G && hard > 3.5 && car.fxCd <= 0) {   // it hit the ground (or something lying on it) hard
+          car.fxCd = 0.22; G.audio.play('crash', { vol: Math.min(1, 0.4 + hard / 14), pos: { x: car.x, y: 0.5, z: car.z } }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(Math.min(0.55, hard / 30), 0.2 * Math.max(0.2, 1 - d / 40));
+          const U = new THREE.Vector3(0, 1, 0); G.gore.dust.burst(car.x, car.y + 0.2, car.z, U, 5, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, car.y + 0.3, car.z, U, 8, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); G.gore.rubble.burst(car.x, car.y + 0.3, car.z, U, 4, 2, 6, 80, 0.04, 0.09, 0.6, 1.2);
+        }
+        if (b.rest > 0.3 || car.age > 14 || car.y < -8) this.settleCar(car);
+      } else if (car.state === 'settle') {   // it has stopped moving: it tips over onto its wheels or its roof (the two ways a parked car can sit) instead of snapping into place
+        moving = true; const T = car.tw; T.t += dt / T.dur; const k = Math.min(1, T.t), e = k * k * (3 - 2 * k), q = qSlerp(T.q0, T.q1, e), com = comOffset(q);
+        car.x = T.cx - com[0]; car.y = T.gy - lowestRel(q) - com[1]; car.z = T.cz - com[2]; car.qa = q; this.syncCar(car);
+        if (k >= 1) { car.ry = T.yaw; car.flipped = false; car.gy = T.gy; this.landCar(car, T.inverted); if (G) { G.audio.play('crash', { vol: 0.6, pos: { x: car.x, y: 0.5, z: car.z }, rate: 1.1 }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(0.3, 0.12 * Math.max(0.2, 1 - d / 40)); } }
+      } else if (car.state === 'carried') {   // safety net: a car only stays in a boss's hands while that boss is really holding it (it died, was reset, or was interrupted: the car drops)
+        const h = car.holder; if (!h || !h.alive || h.state !== 'grab' || !h.grab || h.grab.car !== car) this.releaseCar(car);
+      } else if (car.state === 'rest' && car.gy > 0.3) {   // safety net: a car parked on a roof / another car must still have it under it (a ripped-off building, a car that was shoved away)
+        car.chk = (car.chk || 0) - dt; if (car.chk <= 0) { car.chk = 0.4; if (this.supportUnder(car) < car.gy - 0.35) this.releaseCar(car); }
       }
     }
     if (!moving && this.navDirty) { this.navDirty = false; this.rebuildNav0(); }
   }
   /** a boss grabs this car: it stops being a solid object until it lands again */
-  grabCar(car) { car.state = 'carried'; car.flipped = false; car.roll = car.pitch = 0; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
+  grabCar(car, holder) { car.state = 'carried'; car.holder = holder || null; car.gy = 0; car.flipped = false; car.roll = car.pitch = 0; car.qa = null; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
+  /** the car leaves whatever was holding it or supporting it: from here on it is a falling rigid body */
+  launchCar(car, v, w, harmless) {
+    this.setCarLights(car, false); car.state = 'thrown'; car.holder = null; car.age = 0; car.hit = !!harmless; car.nokill = !!harmless; car.zset = new Set(); car.bounceCd = 0; car.fxCd = 0; car.chk = 0;
+    car.body = new CarBody(car.x, car.y, car.z, car.ry, car.pitch || 0, car.roll || 0, v, w); car.gy = 0; car.vx = v[0]; car.vy = v[1]; car.vz = v[2]; this.syncCar(car); this.navDirty = true;
+  }
   throwCar(car, tx, tz, ty, speed = 26) {
     const T = clamp(Math.hypot(tx - car.x, tz - car.z) / speed, 0.55, 1.9), g = 20;
-    car.state = 'thrown'; car.age = 0; car.hit = false; car.bounced = false; car.zset = new Set(); car.vx = (tx - car.x) / T; car.vz = (tz - car.z) / T; car.vy = (ty - car.y + 0.5 * g * T * T) / T; car.spin = (Math.random() - 0.5) * 3; car.tumble = (Math.random() - 0.5) * 5;
+    this.launchCar(car, [(tx - car.x) / T, (ty - car.y + 0.5 * g * T * T) / T, (tz - car.z) / T], [(Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 5], false);
+  }
+  /** let go of a car (boss died, building came down under it ...): it just drops */
+  releaseCar(car, vx = 0, vy = 0, vz = 0) { this.launchCar(car, [vx, vy, vz], [(Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6], true); }
+  /** the highest thing under the lowest corners of a car that is parked on something (not counting the car itself); returns the LOWEST of the four, i.e. the weakest support */
+  supportUnder(car) {
+    const c = Math.cos(car.ry), s = Math.sin(car.ry); let low = 1e9;
+    for (const [lx, lz] of [[0.8, 2], [-0.8, 2], [0.8, -2], [-0.8, -2]]) {
+      const x = car.x + lx * c + lz * s, z = car.z - lx * s + lz * c; let g = 0;
+      this.query(x - 0.1, z - 0.1, x + 0.1, z + 0.1, (k) => { if (k.car === car || x < k.x0 || x > k.x1 || z < k.z0 || z > k.z1) return; if (k.y1 <= car.gy + 0.45 && k.y1 > g) g = k.y1; });
+      low = Math.min(low, g);
+    }
+    return low;
+  }
+  /** the body has stopped: work out how it will end up (wheels or roof, which way it faces, what it sits on) and start the tip-over */
+  settleCar(car) {
+    const b = car.body; if (car.y < -6) { b.cm[1] += 12; }   // fell out of the world: back up, it lands again
+    const rp = restPose(b), u = b.up()[1]; let inverted = rp.inverted; if (Math.abs(u) < 0.5) inverted = Math.random() < 0.35;   // on its side: usually it falls back on its wheels
+    const yaw = rp.yaw === null ? car.ry : rp.yaw, q1 = qFromEuler(0, yaw, inverted ? Math.PI : 0), cs = Math.cos(yaw), sn = Math.sin(yaw), low = b.lowest();
+    let top = 0, bot = 1e9;
+    for (const [lx, lz] of [[0.9, 2.15], [-0.9, 2.15], [0.9, -2.15], [-0.9, -2.15]]) { const gh = this.groundAt(b.cm[0] + lx * cs + lz * sn, b.cm[2] - lx * sn + lz * cs, 0.1, low + 0.1); top = Math.max(top, gh); bot = Math.min(bot, gh); }
+    const dotq = Math.abs(b.q[0] * q1[0] + b.q[1] * q1[1] + b.q[2] * q1[2] + b.q[3] * q1[3]), ang = 2 * Math.acos(Math.min(1, dotq));
+    car.tw = { t: 0, dur: clamp(ang / 4, 0.15, 0.6), q0: b.q.slice(), q1, cx: b.cm[0], cz: b.cm[2], gy: top - bot > 0.45 ? bot : top, inverted, yaw };   // hanging over an edge: it ends up at the lower level (and is moved to a free spot)
+    car.state = 'settle';
   }
 
   MAX_CARS = 5;
@@ -703,8 +754,8 @@ export class World {
     this.stores = this.stores.filter((s) => s.bid !== B.id); this.stairs = this.stairs.filter((s) => s.bounds.x0 !== B.x0 || s.bounds.z0 !== B.z0);
     for (const b of B.barrels) if (!b.c.dead && b.fuse < 0) { b.fuse = 0.15 + Math.random() * 0.9; b.leak = null; }
     for (const k of this.pickups) if (k.alive && k.y > FH - 0.5 && k.x > B.x0 && k.x < B.x1 && k.z > B.z0 && k.z < B.z1) { k.alive = false; k.mesh.visible = false; if (k.glow) k.glow.on = false; }
-    const dx = B.cx - fromX, dz = B.cz - fromZ, l = Math.hypot(dx, dz) || 1; this.ripping.push({ B, t: 0, vx: dx / l * 9, vz: dz / l * 9, vy: 11, wx: (Math.random() - 0.5) * 1.2, wz: (Math.random() - 0.5) * 1.2 });
-    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));
+    this.shatterBuilding(B, fromX, fromZ);
+    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));   // (their pieces are removed together with the rest below)
     this.navDirty = true;
     if (G) {
       for (const z of G.zombies.list) if (z.alive && z.p.x > B.x0 - 0.5 && z.p.x < B.x1 + 0.5 && z.p.z > B.z0 - 0.5 && z.p.z < B.z1 + 0.5 && z.tier !== 'titan') { z.floor = 0; z.p.y = 0; z.climb = null; }
@@ -714,10 +765,52 @@ export class World {
       const P0 = G.player; if (P0.x > B.x0 && P0.x < B.x1 && P0.z > B.z0 && P0.z < B.z1) G.hurtPlayer(20, B.cx, B.cz);   // debris
     }
   }
-  updateRipping(dt) {
-    for (let i = this.ripping.length - 1; i >= 0; i--) {
-      const r = this.ripping[i], p = r.B.pivot; r.t += dt; r.vy -= 14 * dt; p.position.x += r.vx * dt; p.position.z += r.vz * dt; p.position.y += r.vy * dt; p.rotation.x += r.wx * dt; p.rotation.z += r.wz * dt;
-      if (r.t > 2.4 || p.position.y < -9) { this.group.remove(p); p.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); this.ripping.splice(i, 1); }
+  /** The building is torn apart piece by piece: its walls, floors and roof are cut into chunks (see shatter.js). The side nearest the boss breaks loose first and the
+   *  roof last, each chunk is flung away from the boss, tumbles, bounces and lands as rubble; the thin foundation pad stays where it was. */
+  shatterBuilding(B, fromX, fromZ) {
+    B.pivot.position.set(B.cx, 0, B.cz); B.pivot.updateMatrixWorld(true);   // (it was shaking a little before the tear)
+    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));   // spinning props become ordinary flying pieces
+    const dx = B.cx - fromX, dz = B.cz - fromZ, l = Math.hypot(dx, dz) || 1, dir = { x: dx / l, z: dz / l };
+    const info = { cx: B.cx, cz: B.cz, x0: B.x0, x1: B.x1, z0: B.z0, z1: B.z1, H: B.floors * FH + 0.3 };
+    const add = (mesh, c) => {
+      const plan = planChunk(c, info, dir, Math.random);
+      this.debris.push(Object.assign({ mesh, hx: c.hx, hy: c.hy, hz: c.hz, px: c.cx, py: c.cy, pz: c.cz, rx: mesh.rotation.x, ry: mesh.rotation.y, rz: mesh.rotation.z, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, delay: 0, state: plan ? 'wait' : 'stay', age: 0, t: 0, life: 12 + Math.random() * 8, hit: false }, plan || {}));
+    };
+    for (const m of B.meshes) {
+      const g = m.geometry, A = g.attributes, chunks = chunkTriangles(A.position.array, A.normal.array, A.uv ? A.uv.array : null, g.index ? g.index.array : null, 3.0, 1.65, B.x0, B.z0);
+      for (const c of chunks) {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(c.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(c.nor, 3)); if (c.uv) geo.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2));
+        const mesh = new THREE.Mesh(geo, m.material); mesh.castShadow = m.castShadow; mesh.receiveShadow = true; mesh.position.set(c.cx, c.cy, c.cz); this.group.add(mesh); add(mesh, c);
+      }
+      m.parent && m.parent.remove(m); g.dispose();
+    }
+    for (const o of B.pivot.children.slice()) {   // signs, props and the like each fly off as one piece
+      this.group.attach(o); o.rotation.order = 'XYZ'; add(o, { cx: o.position.x, cy: o.position.y, cz: o.position.z, hx: 0.4, hy: 0.4, hz: 0.4 });
+    }
+    this.group.remove(B.pivot);
+  }
+  updateDebris(dt) {
+    if (!this.debris.length) return;
+    const G = this.game, P = G && G.player, U = new THREE.Vector3(0, 1, 0); this.debrisFx -= dt; this.debrisHurt -= dt; this.debrisSnd -= dt; this.debrisShake -= dt; let launched = 0, sx = 0, sz = 0;
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const c = this.debris[i], m = c.mesh; c.age += dt;
+      if (c.state === 'stay') continue;
+      if (c.state === 'wait') {
+        if (c.age < c.delay) { const a = 0.03 * Math.min(1, c.age * 2); m.position.set(c.px + (Math.random() - 0.5) * a, c.py + (Math.random() - 0.5) * a, c.pz + (Math.random() - 0.5) * a); continue; }   // it strains before it gives way
+        c.state = 'fly'; launched++; sx += c.px; sz += c.pz;
+        if (G && Math.random() < 0.6) { G.gore.dust.burst(c.px, c.py, c.pz, U, 2, 1, 5, 80, 0.8, 1.8, 0.8, 1.6); G.gore.rubble.burst(c.px, c.py, c.pz, U, 3, 2, 8, 80, 0.04, 0.1, 0.7, 1.4); }
+      }
+      const hit = stepChunk(c, dt); m.position.set(c.px, c.py, c.pz); m.rotation.set(c.rx, c.ry, c.rz);
+      if (c.state === 'fly') {
+        if (hit > 4 && G && this.debrisFx <= 0) { this.debrisFx = 0.1; const d = Math.hypot(P.x - c.px, P.z - c.pz); G.audio.play('crash', { vol: Math.min(0.9, 0.2 + hit / 18) * Math.max(0.25, 1 - d / 60), pos: { x: c.px, y: 0.5, z: c.pz }, rate: 1 + Math.random() * 0.5 }); G.gore.dust.burst(c.px, 0.2, c.pz, U, 3, 1, 4, 70, 0.6, 1.4, 0.8, 1.6); G.gore.rubble.burst(c.px, 0.3, c.pz, U, 4, 2, 7, 80, 0.04, 0.1, 0.6, 1.2); }
+        if (!c.hit && P && this.debrisHurt <= 0 && G && !G.over && Math.hypot(c.vx, c.vy, c.vz) > 8 && Math.hypot(P.x - c.px, P.z - c.pz) < 1.1 + Math.max(c.hx, c.hz) * 0.8 && Math.abs(c.py - (P.y + 0.9)) < 1.4 + c.hy) { c.hit = true; this.debrisHurt = 0.7; G.hurtPlayer(12, c.px, c.pz); }   // a flying chunk of wall hits you
+      } else if (c.state === 'rest') {
+        c.t += dt; if (c.t > c.life) { const k = 1 - (c.t - c.life) / 1.4; if (k <= 0) { this.group.remove(m); m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); this.debris.splice(i, 1); continue; } m.scale.setScalar(k); }   // rubble crumbles away after a while
+      }
+    }
+    if (launched && G) {
+      if (this.debrisSnd <= 0) { this.debrisSnd = 0.3; G.audio.play('rip', { vol: 0.7, pos: { x: sx / launched, y: 2, z: sz / launched }, jitter: true, rate: 0.8 + Math.random() * 0.5 }); }
+      if (this.debrisShake <= 0) { this.debrisShake = 0.22; const d = Math.hypot(P.x - sx / launched, P.z - sz / launched); G.shake(0.55 * Math.max(0.2, 1 - d / 45), 0.12); }
     }
   }
   /** blocked-cell map of the ground floor, rebuilt whenever a car moved or a building came down */
@@ -770,7 +863,7 @@ export class World {
   // ---------------- per-frame ----------------
   update(dt, t, cam, playerPos) {
     for (const l of this.lamps) this.updateLamp(l, dt, t);
-    this.updateCars(dt); this.updateRipping(dt); for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
+    this.updateCars(dt); this.updateDebris(dt); for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
     this.lightTimer -= dt;
     if (this.lightTimer <= 0) {
       this.lightTimer = 0.12; const px = playerPos.x, py = playerPos.y, pz = playerPos.z;
