@@ -68,7 +68,7 @@ class Game {
     const sc = this.moon.shadow.camera; sc.left = sc.bottom = -42; sc.right = sc.top = 42; sc.near = 1; sc.far = 140; this.moon.shadow.bias = -0.0005; this.moon.shadow.normalBias = 0.04; this.scene.add(this.moon, this.moon.target);
     const sk = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t ? t.map : null, bumpMap: t ? t.bump : null, roughness: 0.8, ...o });
     const shirts = this.T.zShirt.map((t) => sk(t, { bumpScale: 0.8 })), pants = this.T.zPants.map((t) => sk(t, { bumpScale: 0.8 }));
-    this.zmats = { skin: this.T.zSkin.map((t) => sk(t, { roughness: 0.5, bumpScale: 0.9 })), shirts, pants, cloth: shirts[0], pantsMat: pants[0], rubber: new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.9 }) };
+    this.zmats = { skin: this.T.zSkin.map((t) => sk(t, { roughness: 0.5, bumpScale: 0.9 })), face: this.T.zFace.map((t) => sk(t, { roughness: 0.5, bumpScale: 0.9 })), shirts, pants, cloth: shirts[0], pantsMat: pants[0], rubber: new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.9 }) };
     this.audio = new GameAudio(); this.audio.setVolume(this.save.volume ?? 0.8); this.hud = new Hud(); this.hud.camera = this.camera;
     this.time = 0; this.tick = 0; this.level = 1; this.score = 0; this.health = 100; this.kills = 0; this.killsNeeded = quota(1); this.over = false; this.paused = true; this.transition = false; this.state = 'menu';
     this.phase = 'night'; this.cycle = null; this.dayAmt = 0; this.nightFog = 0.014; this.nightMoon = 1.4; this.supplyT = 45; this.saveT = 0;
@@ -160,9 +160,9 @@ class Game {
   lock() { try { const r = this.canvas.requestPointerLock && this.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* needs a click */ } }
 
   /** the wave is over (quota reached / boss dead): a short pause, then sunrise */
-  complete(final) {
+  complete(final, boss) {
     if (this.transition || this.over) return; this.transition = true; this.audio.play('level', { vol: 0.9, jitter: false }); track(final ? 'game_complete' : 'level_complete', { level: this.level });
-    if (final) { this.clearCampaign(); this.save.wins = (this.save.wins || 0) + 1; store.set(this.save); this.hud.banner('YOU SURVIVED', 5, '#e8e8e8'); setTimeout(() => this.toMenu(), 6500); return; }
+    if (final) { this.clearCampaign(); this.save.wins = (this.save.wins || 0) + 1; store.set(this.save); this.startVictory(boss); return; }
     this.hud.banner('WAVE ' + this.level + ' SURVIVED', 3.2, '#c01818'); setTimeout(() => { if (this.state === 'play' && !this.over) this.beginDay(); }, 3000);
   }
   /** sunrise: whatever is left of the night burns up, new supplies appear, the next weapon (if any) is handed out. About 30 seconds to get ready. */
@@ -190,12 +190,54 @@ class Game {
   }
   onKill(z, head) {
     if (this.over || this.transition) return; this.kills++; this.addScore(100 + (head ? 50 : 0) + (z.tier === 'strong' ? 100 : 0) + (z.tier === 'boss' ? 1000 + this.level * 100 : 0) + (z.tier === 'titan' ? 10000 : 0) + (z.knife || z.shieldHp > 0 ? 25 : 0));
-    if (z.tier === 'titan') this.complete(true);                                      // wave 25 ends when The Unforsaken dies
+    if (z.tier === 'titan') this.complete(true, z);                                      // wave 25 ends when The Unforsaken dies
     else if (z.tier === 'boss') this.complete(false);                                 // waves 5, 10, 15, 20: the boss comes once the quota is dead
     else if (!isBossLevel(this.level) && this.kills >= this.killsNeeded) this.complete(false);
   }
+
+  // ---------------- the victory: The Unforsaken falls ----------------
+  /** The Unforsaken is dead. A slow-motion finale (real time, about 12 s): it is blown apart by a chain of explosions, the sun comes up, whatever is left of the horde burns,
+   *  fireworks go off over the street, and the banners come in one after the other. Then back to the menu. */
+  startVictory(boss) {
+    this.victory = { t: 0, boss: boss || null, nextBang: 0.1, nextFw: 2.2, burned: false, finale: false, b1: false, b2: false, b3: false }; this.timeScale = 0.18;
+    this.audio.play('explosion', { vol: 1, jitter: false, rate: 0.6 }); this.audio.play('roar', { vol: 0.8, jitter: false, rate: 0.45 }); this.shake(2.6, 0.12);
+    this.hud.banner('THE UNFORSAKEN HAS FALLEN', 4.5, '#c01818', true); this.flash('#ffffff', 0.85, 1.6);
+  }
+  flash(color, alpha, secs) {
+    const f = document.createElement('div'); f.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:60;opacity:' + alpha + ';background:' + color + ';transition:opacity ' + secs + 's ease-out';
+    document.body.appendChild(f); requestAnimationFrame(() => requestAnimationFrame(() => { f.style.opacity = '0'; })); setTimeout(() => f.remove(), secs * 1000 + 200);
+  }
+  updateVictory(dt) {
+    const V = this.victory, P = this.player, B = V.boss, U = new THREE.Vector3(0, 1, 0), G = this.gore; V.t += dt; const t = V.t;
+    this.timeScale = t < 0.7 ? 0.18 : lerp(0.18, 1, clamp((t - 0.7) / 2.8, 0, 1) ** 2);                                    // slow motion, easing back to normal speed
+    // sunrise: the night is over
+    if (t > 1.4) { const s = this.dayStep(clamp((t - 1.4) * 0.95, 0, 7)); this.applyDay(s.d, s.warm, s.up); }
+    // a chain of explosions rolls along the body
+    if (B && t < 2.7 && t >= V.nextBang) {
+      V.nextBang = t + 0.17 + Math.random() * 0.12; const along = (Math.random() * 6.5) * (B.fallDir || 1), fx = Math.sin(B.yaw), fz = Math.cos(B.yaw);
+      const c = { x: B.p.x + fx * along + (Math.random() - 0.5) * 3, y: 0.4 + Math.random() * 2.6, z: B.p.z + fz * along + (Math.random() - 0.5) * 3 };
+      G.explosion(c, 3.5); G.fire.burst(c.x, c.y, c.z, U, 8, 2, 7, 90, 1.5, 3.5, 0.8, 1.6); this.shake(1.1, 0.1);
+    }
+    // the last blast tears it apart
+    if (B && t >= 2.7 && !V.finale) {
+      V.finale = true; const cx = B.p.x + Math.sin(B.yaw) * 3 * (B.fallDir || 1), cz = B.p.z + Math.cos(B.yaw) * 3 * (B.fallDir || 1), c = { x: cx, y: 1.2, z: cz };
+      B.group.visible = false; B.state = 'gone'; G.gibs(c, { x: 0, y: 9, z: 0 }, 40, 3); for (let i = 0; i < 3; i++) G.explosion({ x: cx + (Math.random() - 0.5) * 5, y: 1 + Math.random() * 2, z: cz + (Math.random() - 0.5) * 5 }, 5);
+      G.fire.burst(cx, 0.5, cz, U, 60, 3, 12, 40, 2.5, 5, 1.6, 3.2); G.sparks.burst(cx, 1, cz, U, 200, 8, 30, 60, 0.02, 0.06, 1, 2.2); G.smoke.burst(cx, 1, cz, U, 40, 1, 5, 60, 3, 6, 3, 6);
+      this.audio.play('explosion', { vol: 1, jitter: false, rate: 0.5 }); this.audio.play('rumble', { vol: 1, jitter: false }); this.shake(3.4, 0.14); this.flash('#ff9a40', 0.7, 1.8);
+    }
+    // whatever is left of the night burns off with the sunrise
+    if (t >= 3.2 && !V.burned) { V.burned = true; this.zombies.dawnBurn(); this.audio.play('pickup', { vol: 0.5, jitter: false }); }
+    // fireworks over the street
+    if (t >= V.nextFw && t < 10) {
+      V.nextFw = t + 0.32 + Math.random() * 0.4; const a = Math.random() * Math.PI * 2, r = 22 + Math.random() * 26, x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r, y = 24 + Math.random() * 18;
+      G.sparks.burst(x, y, z, U, 90, 7, 17, 180, 0.07, 0.13, 1.3, 2.4); G.fire.burst(x, y, z, U, 6, 1, 4, 180, 1.2, 2.2, 0.5, 0.9); this.audio.play('explosion', { vol: 0.35, pos: { x, y, z }, rate: 1.5 + Math.random() * 0.5 });
+    }
+    if (t >= 4.2 && !V.b1) { V.b1 = true; this.hud.banner('YOU SURVIVED', 6, '#ffd27a', true); this.audio.play('level', { vol: 0.9, jitter: false }); }
+    if (t >= 8.2 && !V.b2) { V.b2 = true; this.hud.popup('KILLS ' + this.kills + '   SCORE ' + this.score, '#ffd27a'); }
+    if (t >= 12.5 && !V.b3) { V.b3 = true; this.victory = null; this.timeScale = 1; this.toMenu(); }
+  }
   toMenu() {
-    this.state = 'menu'; if (document.pointerLockElement) document.exitPointerLock(); this.player.dying = 0; this.over = false; this.transition = false; this.score = 0; this.phase = 'night'; this.cycle = null;
+    this.victory = null; this.timeScale = 1; this.state = 'menu'; if (document.pointerLockElement) document.exitPointerLock(); this.player.dying = 0; this.over = false; this.transition = false; this.score = 0; this.phase = 'night'; this.cycle = null;
     $('pause').classList.add('hidden'); $('death').classList.add('hidden'); this.zombies.reset(); this.hud.prompt(''); this.startMenu(); this.refreshMenu && this.refreshMenu();
   }
 
@@ -239,7 +281,7 @@ class Game {
     if (this.state === 'play' && this.world) {
       this.paused = !P.locked;
       if (!this.paused) {
-        this.stepSim(dt);
+        this.stepSim(dt * (this.timeScale || 1)); if (this.victory) this.updateVictory(dt);   // (the victory sequence runs in real time, the game around it in slow motion)
       } else { this.world.update(0.0001, this.time, this.camera, { x: P.x, y: P.y + 1, z: P.z }); }
       P.vm[P.cur].g.visible = !this.over && (P.cur !== 'sniper' || P.scopeAmt <= 0.5);
     } else if (this.world) {   // main menu: cinematic orbit
