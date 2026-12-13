@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { rand, pick, clamp, lerp, smooth as smoothstep, TAU, DEG } from './util.js';
 import { rayBox, FH } from './world.js';
+import * as ZM from './zmodel.js';
 import { bossName, bossHp, isBossLevel, isTitanLevel, KNIFE_FROM, SHIELD_FROM, MAX_LEVEL, VARIANTS, MUTATION_HINTS, newVariants, spawnMix, aliveCap } from './config.js';
 
 const TIERS = {
@@ -36,15 +37,26 @@ function shared(mats) {
   if (SHARED) return SHARED;
   const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
   const cap = (r, len) => { const g = new THREE.CapsuleGeometry(r, len, 3, 8); g.translate(0, -len / 2 - r, 0); return g; };
+  const G = (m) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2)); g.setIndex(new THREE.BufferAttribute(m.idx, 1)); return g; };
+  const SH = ZM.shoe();
   SHARED = {
-    pelvis: box(0.34, 0.22, 0.2), torso: box(0.42, 0.58, 0.24), head: new THREE.SphereGeometry(1, 12, 10), neck: box(0.07, 0.1, 0.07),
-    upperArm: cap(0.055, 0.2), foreArm: cap(0.045, 0.2), thigh: cap(0.075, 0.3), shin: cap(0.06, 0.3), foot: box(0.1, 0.06, 0.26), hand: new THREE.SphereGeometry(1, 8, 6), eye: new THREE.SphereGeometry(0.03, 6, 6), jaw: box(0.1, 0.03, 0.1),
+    // sculpted body parts (see zmodel.js): lofted shapes with real tapers, joints, a skull and a jaw, clawed hands and boots instead of boxes, capsules and spheres
+    pelvis: G(ZM.pelvis()), torso: G(ZM.torso()), skull: G(ZM.skull()), jaw: G(ZM.jaw()), mouth: G(ZM.mouthCavity()), hairGeo: G(ZM.hair(3)),
+    // (parts that share a joint and a material are merged into one mesh: fewer draw calls per zombie)
+    headBits: G(ZM.merge([ZM.neck(), ZM.translate(ZM.nose(), 0, 0.104, 0.106), ZM.translate(ZM.ear(), 0.097, 0.125, -0.002), ZM.translate(ZM.ear(), -0.097, 0.125, -0.002)])),
+    eyes2: G(ZM.merge([ZM.translate(ZM.ellipsoid(0.017, 0.017, 0.017, 8, 6), 0.05, 0.153, 0.087), ZM.translate(ZM.ellipsoid(0.017, 0.017, 0.017, 8, 6), -0.05, 0.153, 0.087)])),
+    upperArm: G(ZM.upperArm()), sleeve: G(ZM.sleeve()), foreHand: G(ZM.merge([ZM.foreArm(), ZM.translate(ZM.hand(), 0, -0.3, 0)])), thigh: G(ZM.thigh()), shin: G(ZM.shin()), shoe: G(ZM.merge([SH.upper, SH.sole])),
+    ribGeo: G(ZM.merge([0, 1, 2, 3].map((i) => ZM.translate(ZM.rib(), 0, 0.16 + i * 0.047, 0.139)))),
+    teethUp: G(ZM.merge(Array.from({ length: 9 }, (_, i) => { const a = -1 + i * 0.25; return ZM.translate(ZM.tooth(0.011 + 0.008 * ((i * 7) % 3) / 2), Math.sin(a) * 0.046, 0.052, 0.036 + Math.cos(a) * 0.052); }))),
+    teethDown: G(ZM.merge(Array.from({ length: 8 }, (_, i) => { const a = -0.9 + i * 0.257; return ZM.translate(ZM.rotX(ZM.tooth(0.009 + 0.006 * ((i * 5) % 3) / 2, 0.01), Math.PI), Math.sin(a) * 0.05, 0.053, 0.032 + Math.cos(a) * 0.056); }))),
+    patch: G(ZM.ellipsoid(0.085, 0.105, 0.03, 10, 7)),
+    boot: new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.75 }),
     // knife blade: a long tapered body and a four-sided point (flat, with a real tip: it is no longer a squared-off slab). Width 0.05, thickness 0.012, pointing along -y.
     bladeBody: (() => { const g = new THREE.CylinderGeometry(0.0354, 0.03, 0.17, 4); g.rotateY(Math.PI / 4); g.scale(0.24, 1, 1); return g; })(),
     bladeTip: (() => { const g = new THREE.ConeGeometry(0.0354 * 0.85, 0.11, 4); g.rotateY(Math.PI / 4); g.scale(0.24, 1, 1); g.rotateX(Math.PI); return g; })(),
     eyeMat: new THREE.MeshBasicMaterial({ color: 0xff3010 }), rubber: mats.rubber, cloth: mats.cloth, pants: mats.pantsMat, flesh: new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.3 }),
     bone: new THREE.MeshStandardMaterial({ color: 0xcfc6a8, roughness: 0.6 }), tooth: new THREE.MeshStandardMaterial({ color: 0xb8ab82, roughness: 0.5 }), hairMat: [0x15110d, 0x3a2a18, 0x6a6a68, 0x0a0a0a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 })),
-    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), steel: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.25, metalness: 0.95 }), grip: new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.8 }), riot: new THREE.MeshStandardMaterial({ color: 0x2c3c4c, roughness: 0.35, metalness: 0.55 }), riotGlass: new THREE.MeshStandardMaterial({ color: 0x8fb4c8, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.55 }), rib: new THREE.BoxGeometry(0.2, 0.014, 0.012), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), brow: box(0.2, 0.03, 0.05), nose: box(0.03, 0.06, 0.04), tooth1: box(0.012, 0.022, 0.012), strip: box(0.07, 0.2, 0.012),
+    spike: new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.5, metalness: 0.3 }), steel: new THREE.MeshStandardMaterial({ color: 0xc9ced4, roughness: 0.25, metalness: 0.95 }), grip: new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.8 }), riot: new THREE.MeshStandardMaterial({ color: 0x2c3c4c, roughness: 0.35, metalness: 0.55 }), riotGlass: new THREE.MeshStandardMaterial({ color: 0x8fb4c8, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.55 }), rib: G(ZM.rib()), spikeGeo: new THREE.ConeGeometry(0.045, 0.28, 6), strip: G(ZM.strip()),
   };
   return SHARED;
 }
@@ -53,28 +65,28 @@ export class Zombie {
   constructor(game) {
     this.g = game; const S = shared(game.zmats); this.S = S;
     this.group = new THREE.Group(); this.model = new THREE.Group(); this.group.add(this.model);
-    this.skin = game.zmats.skin[0].clone(); this.shirtMeshes = []; this.pantMeshes = []; const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
+    this.skin = game.zmats.skin[0].clone(); this.face = game.zmats.face[0].clone(); this.shirtMeshes = []; this.pantMeshes = []; const M = (geo, mat, x = 0, y = 0, z = 0, parent) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; (parent || this.model).add(m); return m; };
     const piv = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
     this.pelvis = piv(this.model, 0, 1.0, 0); this.pantMeshes.push(M(S.pelvis, S.pants, 0, 0, 0, this.pelvis));
-    this.torso = piv(this.pelvis, 0, 0.1, 0); this.shirtMeshes.push(M(S.torso, S.cloth, 0, 0.29, 0, this.torso));
-    this.head = piv(this.torso, 0, 0.62, 0); const hm = M(S.head, this.skin, 0, 0.12, 0, this.head); hm.scale.set(0.1, 0.125, 0.115); M(S.neck, this.skin, 0, 0, 0.02, this.head); this.jaw = M(S.jaw, S.flesh, 0, 0.03, 0.05, this.head);
-    M(S.brow, this.skin, 0, 0.17, 0.085, this.head); M(S.nose, this.skin, 0, 0.115, 0.115, this.head);   // brow ridge + nose
-    for (let i = 0; i < 5; i++) M(S.tooth1, S.tooth, -0.032 + i * 0.016, 0.052, 0.095 + (i % 2) * 0.004, this.head);   // teeth
-    this.hair = M(S.head, S.hairMat[0], 0, 0.145, -0.012, this.head); this.hair.scale.set(0.108, 0.1, 0.118); this.hair.castShadow = false;
-    this.eyes = piv(this.head, 0, 0, 0); this.eyeMat = S.eyeMat.clone(); for (const s of [-1, 1]) M(S.eye, this.eyeMat, 0.05 * s, 0.15, 0.095, this.eyes);   // own eye material: the colour tells the variant, and flashes when it is about to leap
+    this.torso = piv(this.pelvis, 0, 0.1, 0); this.shirtMeshes.push(M(S.torso, S.cloth, 0, 0, 0, this.torso));
+    // the head: a skull with a painted face, a separate lower jaw that hangs open on some zombies (with teeth in both), the dark inside of the mouth, nose, ears, hair
+    this.head = piv(this.torso, 0, 0.62, 0); M(S.skull, this.face, 0, 0, 0, this.head); M(S.headBits, this.skin, 0, 0, 0, this.head); M(S.mouth, S.flesh, 0, 0.05, 0.05, this.head);
+    this.jaw = M(S.jaw, this.skin, 0, 0, 0, this.head); M(S.teethDown, S.tooth, 0, 0, 0, this.jaw); M(S.teethUp, S.tooth, 0, 0, 0, this.head);
+    this.hair = M(S.hairGeo, S.hairMat[0], 0, 0, 0, this.head); this.hair.castShadow = false;
+    this.eyes = piv(this.head, 0, 0, 0); this.eyeMat = S.eyeMat.clone(); M(S.eyes2, this.eyeMat, 0, 0, 0, this.eyes);   // own eye material: the colour tells the variant, and flashes when it is about to leap
     this.arm = []; this.fore = []; this.thigh = []; this.shin = [];
     for (const s of [-1, 1]) {
-      const ua = piv(this.torso, 0.27 * s, 0.52, 0); this.shirtMeshes.push(M(S.upperArm, S.cloth, 0, 0, 0, ua)); const fa = piv(ua, 0, -0.3, 0); M(S.foreArm, this.skin, 0, 0, 0, fa); const h = M(S.hand, this.skin, 0, -0.34, 0, fa); h.scale.set(0.035, 0.045, 0.03);
+      const ua = piv(this.torso, 0.27 * s, 0.52, 0); M(S.upperArm, this.skin, 0, 0, 0, ua); this.shirtMeshes.push(M(S.sleeve, S.cloth, 0, 0, 0, ua)); const fa = piv(ua, 0, -0.3, 0); M(S.foreHand, this.skin, 0, 0, 0, fa);
       this.arm.push(ua); this.fore.push(fa);
-      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); this.pantMeshes.push(M(S.thigh, S.pants, 0, 0, 0, th)); const sh = piv(th, 0, -0.45, 0); this.pantMeshes.push(M(S.shin, S.pants, 0, 0, 0, sh)); M(S.foot, S.rubber, 0, -0.46, 0.05, sh);
+      const th = piv(this.pelvis, 0.1 * s, -0.08, 0); this.pantMeshes.push(M(S.thigh, S.pants, 0, 0, 0, th)); const sh = piv(th, 0, -0.45, 0); this.pantMeshes.push(M(S.shin, S.pants, 0, 0, 0, sh)); M(S.shoe, S.boot, 0, -0.42, 0, sh);
       this.thigh.push(th); this.shin.push(sh);
     }
-    // exposed ribs through a torn shirt, ragged shirt strips, boss spikes
-    this.ribs = new THREE.Group(); this.torso.add(this.ribs); M(S.torso, S.flesh, 0, 0.22, 0.012, this.ribs).scale.set(0.5, 0.45, 1);
-    for (let i = 0; i < 4; i++) M(S.rib, S.bone, 0.0, 0.11 + i * 0.045, 0.128, this.ribs);
+    // exposed ribs through a torn shirt (a raw wound with bone showing), ragged shirt strips, boss spikes
+    this.ribs = new THREE.Group(); this.torso.add(this.ribs); M(S.patch, S.flesh, 0, 0.23, 0.113, this.ribs);
+    M(S.ribGeo, S.bone, 0, 0, 0, this.ribs);
     this.ribs.position.set(0.07, 0, 0.0); this.strips = [];
-    for (let i = 0; i < 4; i++) { const st = M(S.strip, S.cloth, -0.15 + i * 0.1, -0.1, 0.13, this.torso); st.rotation.x = 0.15 + (i % 2) * 0.12; this.strips.push(st); this.shirtMeshes.push(st); }
-    this.spikes = new THREE.Group(); this.torso.add(this.spikes); for (let i = 0; i < 5; i++) { const sp = M(S.spikeGeo, S.spike, (i - 2) * 0.1, 0.55 - Math.abs(i - 2) * 0.03, -0.17, this.spikes); sp.rotation.x = -1.2 - (i % 2) * 0.2; sp.rotation.z = (i - 2) * 0.2; }
+    for (let i = 0; i < 4; i++) { const st = M(S.strip, S.cloth, -0.13 + i * 0.087, 0.01, 0.112, this.torso); st.rotation.x = 0.12 + (i % 2) * 0.12; this.strips.push(st); this.shirtMeshes.push(st); }
+    this.spikes = new THREE.Group(); this.torso.add(this.spikes); for (let i = 0; i < 5; i++) { const sp = M(S.spikeGeo, S.spike, (i - 2) * 0.1, 0.55 - Math.abs(i - 2) * 0.03, -0.13, this.spikes); sp.rotation.x = -1.2 - (i % 2) * 0.2; sp.rotation.z = (i - 2) * 0.2; }
     for (const sx of [-1, 1]) { const sp = M(S.spikeGeo, S.spike, 0.3 * sx, 0.62, 0, this.spikes); sp.rotation.z = -sx * 1.1; sp.scale.set(1.4, 1.2, 1.4); }
     // mutations (later levels): a knife in the right hand, a riot shield strapped in front of the chest
     this.knifeMesh = new THREE.Group(); { const hd = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.035), S.grip), gd = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.09), S.steel), bl = new THREE.Mesh(S.bladeBody, S.steel), tip = new THREE.Mesh(S.bladeTip, S.steel); hd.position.y = -0.4; gd.position.y = -0.46; bl.position.y = -0.56; tip.position.y = -0.695; for (const m of [hd, gd, bl, tip]) { m.castShadow = true; this.knifeMesh.add(m); } }
@@ -110,9 +122,10 @@ export class Zombie {
     // random look: skin tone, shirt, jeans, hair, wounds. Everything is a shared material so this is free.
     const gm = this.g.zmats, sk = Math.floor(rand(0, gm.skin.length)), sh = Math.floor(rand(0, gm.shirts.length)), pa = Math.floor(rand(0, gm.pants.length));
     if (this.skin.map !== gm.skin[sk].map) { this.skin.map = gm.skin[sk].map; this.skin.bumpMap = gm.skin[sk].bump; }
+    this.face.color.copy(this.skin.color); if (this.face.map !== gm.face[sk].map) { this.face.map = gm.face[sk].map; this.face.bumpMap = gm.face[sk].bump; }
     for (const m of this.shirtMeshes) m.material = gm.shirts[sh]; for (const m of this.pantMeshes) m.material = gm.pants[pa];
     this.hair.visible = !(tier === 'boss' || tier === 'titan') && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss' || tier === 'titan'; this.spikes.visible = tier === 'boss' || tier === 'titan';
-    for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = 0.03 - (Math.random() < 0.3 ? 0.035 : 0);
+    for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = -(Math.random() < 0.3 ? 0.035 : 0);
     this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
     this.senseT = rand(0, 0.15); this.sensed = false; this.groanT = rand(2, 6); this.atkCd = 0.5; this.winding = false; this.windT = 0; this.lost = 0; this.invT = 0; this.last = { x, z };
     this.emerge = 0; this.emergeT = 0; this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
@@ -159,7 +172,7 @@ export class Zombie {
     const g = this.g; this.sinkFlag = this.state === 'emerge'; this.carClimb = null; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
     const head = h.zone === 'head' && !h.explosion; g.onKill(this, head);
     g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'titan' ? 0.45 : this.tier === 'boss' ? 0.7 : 1 });
-    if (this.grab && this.grab.car && this.grab.car.state === 'carried') { const c = this.grab.car; g.world.throwCar(c, c.x, c.z, 0, 8); c.vx = c.vz = 0; c.vy = 0; } this.grab = null; this.smashing = false;
+    if (this.grab && this.grab.car && this.grab.car.state === 'carried') { g.world.releaseCar(this.grab.car); } this.grab = null; this.smashing = false;
     if (this.tier === 'titan') { g.shake(2.2, 0.05); g.gore.dust.burst(this.p.x, 0.3, this.p.z, new THREE.Vector3(0, 1, 0), 18, 2, 9, 80, 1, 2.4, 1.2, 2.4); }
     const fwd = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; const dot = h.dir.x * fwd.x + h.dir.z * fwd.z; this.fallDir = dot < 0 ? -1 : 1; this.fallRoll = rand(-0.4, 0.4);
     this.gibbed = h.explosion && h.damage >= this.maxhp * 0.65 && !this.big;
@@ -394,15 +407,16 @@ export class Zombie {
   }
   updateRip(dt) {
     const g = this.g, P = g.player, B = this.ripB; this.faceTo(B.cx, B.cz, dt);
-    if (!B.alive || !g.world.buildingAt(P.x, P.z, 0.6) || g.world.buildingAt(P.x, P.z, 0.6) !== B) { this.state = 'chase'; return; }   // the player ran out: it gives up on the building
+    if (!B.alive || !g.world.buildingAt(P.x, P.z, 0.6) || g.world.buildingAt(P.x, P.z, 0.6) !== B) { if (B.alive) B.pivot.position.set(B.cx, 0, B.cz); this.state = 'chase'; return; }   // the player ran out: it gives up on the building   // the player ran out: it gives up on the building
     this.ripT -= dt; this.ripPuff -= dt;
+    { const s = 0.015 + 0.09 * Math.max(0, 1 - this.ripT / 5) ** 2; B.pivot.position.set(B.cx + (Math.random() - 0.5) * s, 0, B.cz + (Math.random() - 0.5) * s); }   // the whole building trembles, more and more
     if (this.ripPuff <= 0) { this.ripPuff = 0.28; const U = new THREE.Vector3(0, 1, 0); const qx = clamp(this.p.x, B.x0, B.x1), qz = clamp(this.p.z, B.z0, B.z1); g.gore.dust.burst(qx, 0.3, qz, U, 3, 1, 4, 80, 0.8, 1.6, 0.8, 1.5); g.gore.rubble.burst(qx, 0.4, qz, U, 4, 2, 6, 80, 0.04, 0.1, 0.7, 1.4); g.shake(0.5, 0.1); g.audio.play('rumble', { vol: 0.7, pos: { x: B.cx, y: 1, z: B.cz }, jitter: false }); }
     if (this.ripT <= 0) { g.world.ripBuilding(B, this.p.x, this.p.z); this.state = 'chase'; this.carCd = Math.min(this.carCd, 2); }
   }
   updateGrab(dt) {
     const g = this.g, P = g.player, w = g.world, G = this.grab; if (!G || !G.car || (G.car.state !== 'rest' && G.car.state !== 'carried')) { this.grab = null; this.state = 'chase'; this.carCd = 4; return; }
     const c = G.car, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    if (G.phase === 'walk') { this.steer(c.x, c.z, this.speed * 1.2, dt, null); this.faceTo(c.x, c.z, dt); G.t += dt; if (Math.hypot(c.x - this.p.x, c.z - this.p.z) < 3.8 || G.t > 9) { if (G.t > 9) { this.grab = null; this.state = 'chase'; this.carCd = 5; return; } G.phase = 'lift'; G.t = 0; G.x0 = c.x; G.z0 = c.z; w.grabCar(c); g.audio.play('crash', { vol: 0.7, pos: { x: c.x, y: 1, z: c.z }, rate: 0.7 }); } return; }
+    if (G.phase === 'walk') { this.steer(c.x, c.z, this.speed * 1.2, dt, null); this.faceTo(c.x, c.z, dt); G.t += dt; if (Math.hypot(c.x - this.p.x, c.z - this.p.z) < 3.8 || G.t > 9) { if (G.t > 9) { this.grab = null; this.state = 'chase'; this.carCd = 5; return; } G.phase = 'lift'; G.t = 0; G.x0 = c.x; G.z0 = c.z; w.grabCar(c, this); g.audio.play('crash', { vol: 0.7, pos: { x: c.x, y: 1, z: c.z }, rate: 0.7 }); } return; }
     this.faceTo(P.x, P.z, dt); G.t += dt;
     const hx = this.p.x + fx * 1.6, hz = this.p.z + fz * 1.6;
     if (G.phase === 'lift') {
