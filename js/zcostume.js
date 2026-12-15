@@ -1,0 +1,311 @@
+// Costumes: what makes a runner LOOK like a runner and the Butcher like a butcher.
+// A costume is a handful of extra meshes attached to the zombie's skeleton (built the first time that look is needed, then just shown / hidden) plus a few
+// modifiers on the base body (bare arms, bigger muscles, different cloth colours).
+// Bone frames (all in the zombie's local space, +z forward): torso pivot at the waist, head pivot at the neck, arm pivots at the shoulders,
+// fore[] at the elbows (hand about 0.4 below), thigh[] at the hips, shin[] at the knees. On a forearm, local +z points UP while the arm is held out in front,
+// so a weapon built along +z there stands upright in the hand and swings down and forward when the arm does.
+import * as THREE from 'three';
+
+const TAU = Math.PI * 2;
+const MATS = {}, GEOS = {};
+const mat = (key, make) => MATS[key] || (MATS[key] = make());
+const geo = (key, make) => GEOS[key] || (GEOS[key] = make());
+const std = (color, rough = 0.85, metal = 0, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...o });
+const basic = (color) => new THREE.MeshBasicMaterial({ color });
+
+function canvasTex(w, h, draw) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+}
+
+/** add a mesh to a parent: (geometry, material, parent, x, y, z, rx, ry, rz) */
+function add(g, m, parent, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; parent.add(o); return o; }
+const box = (w, h, d) => geo(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
+const cyl = (rt, rb, h, seg = 10, open = false) => geo(`c${rt},${rb},${h},${seg},${open}`, () => new THREE.CylinderGeometry(rt, rb, h, seg, 1, open));
+const sph = (r, sx = 1, sy = 1, sz = 1, seg = 10) => geo(`s${r},${sx},${sy},${sz}`, () => { const g = new THREE.SphereGeometry(r, seg, Math.max(6, seg - 3)); g.scale(sx, sy, sz); return g; });
+const tor = (r, t, seg = 14) => geo(`t${r},${t},${seg}`, () => new THREE.TorusGeometry(r, t, 6, seg));
+
+// ----------------------------------------------------------------------------------------------------------------------------------- the base body
+/** put the body back to a plain walker before a look is applied (the zombie objects are pooled and reused as any kind) */
+export function resetBody(z) {
+  for (const m of z.shirtMeshes.slice(1, 3)) { m.visible = true; m.scale.set(1, 1, 1); }               // sleeves
+  for (const m of z.armMeshes) m.scale.set(1, 1, 1); for (const m of z.foreMeshes) m.scale.set(1, 1, 1);
+  for (const m of z.thighMeshes) m.scale.set(1, 1, 1); for (const m of z.shinMeshes) m.scale.set(1, 1, 1);
+  z.shirtMeshes[0].scale.set(1, 1, 1); z.pantMeshes[0].scale.set(1, 1, 1);
+  for (const m of z.shoeMeshes) m.material = z.S.boot;
+  z.eyes.scale.set(1, 1, 1); z.torso.scale.set(1, 1, 1);
+  for (const k of Object.keys(z.cos || {})) for (const o of z.cos[k].objs) o.visible = false;
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------- variants
+const BUILD = {}, APPLY = {};
+
+BUILD.runner = (z) => {
+  const objs = [], P = [[0xff6a1a, 0x16161a, 0xffe14a], [0x25c8ff, 0x1b2460, 0xffffff], [0xff3d8a, 0x121214, 0x7dff3c]][Math.floor(Math.random() * 3)];
+  const tank = std(P[0], 0.8), shorts = std(P[1], 0.7), stripe = std(P[2], 0.6);
+  z.cos.runner.pal = { tank, shorts };
+  // a headband and sweat bands, a race number pinned to the chest
+  objs.push(add(tor(0.098, 0.011), std(0xd01a1a, 0.9), z.head, 0, 0.195, -0.012, Math.PI / 2, 0, 0));
+  for (const f of z.fore) objs.push(add(cyl(0.05, 0.05, 0.05), std(0xf2f2f2, 0.9), f, 0, -0.26, 0));
+  const bib = canvasTex(64, 48, (c, w, h) => { c.fillStyle = '#f4f4ee'; c.fillRect(0, 0, w, h); c.fillStyle = '#111'; c.font = 'bold 30px sans-serif'; c.textAlign = 'center'; c.fillText(String(10 + Math.floor(Math.random() * 89)), w / 2, 35); c.strokeStyle = '#c22'; c.lineWidth = 3; c.strokeRect(2, 2, w - 4, h - 4); });
+  objs.push(add(geo('bib', () => new THREE.PlaneGeometry(0.17, 0.13)), bib ? new THREE.MeshStandardMaterial({ map: bib, roughness: 0.9, side: THREE.DoubleSide }) : std(0xf4f4ee), z.torso, 0, 0.33, 0.143, -0.08, 0, 0.05));
+  // running shorts: short wide tubes over the top of each thigh, a side stripe
+  for (let i = 0; i < 2; i++) {
+    objs.push(add(cyl(0.118, 0.13, 0.25, 12, true), shorts, z.thigh[i], 0, -0.13, 0));
+    objs.push(add(box(0.012, 0.22, 0.05), stripe, z.thigh[i], (i ? 1 : -1) * 0.124, -0.13, 0));
+    objs.push(add(cyl(0.057, 0.06, 0.12, 10), std(0xf4f4f4, 0.95), z.shin[i], 0, -0.36, 0));   // ankle socks
+  }
+  return objs;
+};
+APPLY.runner = (z) => {
+  const p = z.cos.runner.pal;
+  z.shirtMeshes[1].visible = z.shirtMeshes[2].visible = false;            // tank top: bare arms
+  for (const m of z.shirtMeshes) if (m !== z.shirtMeshes[1] && m !== z.shirtMeshes[2]) m.material = p.tank;
+  z.pantMeshes[0].material = p.shorts;
+  for (const m of [z.thighMeshes[0], z.thighMeshes[1], z.shinMeshes[0], z.shinMeshes[1]]) m.material = z.skin;     // bare legs
+  const shoe = mat('runShoe', () => std(0xf4f4f0, 0.5)); for (const m of z.shoeMeshes) m.material = shoe;   // running shoes
+};
+
+BUILD.brute = (z) => {
+  const objs = [], sk = z.skin;
+  for (const s of [-1, 1]) {
+    objs.push(add(sph(0.1, 1, 1.15, 1), sk, z.arm[s < 0 ? 0 : 1], 0, -0.04, 0));                      // delts
+    objs.push(add(sph(0.088, 1.1, 0.8, 0.8), sk, z.torso, 0.093 * s, 0.4, 0.105));                    // pecs, bursting out of the torn top
+    objs.push(add(sph(0.1, 1.2, 0.7, 1), sk, z.torso, 0.13 * s, 0.575, -0.015));                      // traps
+  }
+  const torn = std(0x6c6a68, 0.95);
+  for (let i = 0; i < 3; i++) { const st = add(box(0.05, 0.2 + i * 0.05, 0.012), torn, z.torso, -0.1 + i * 0.1, 0.12, 0.15, 0.2 + i * 0.1, 0, (i - 1) * 0.15); objs.push(st); }
+  return objs;
+};
+APPLY.brute = (z) => {
+  z.shirtMeshes[1].visible = z.shirtMeshes[2].visible = false;        // torn tank top: no sleeves
+  for (const m of z.armMeshes) m.scale.set(1.5, 1, 1.5); for (const m of z.foreMeshes) m.scale.set(1.35, 1, 1.35);
+  for (const m of z.thighMeshes) m.scale.set(1.2, 1, 1.2);
+  z.shirtMeshes[0].scale.set(1.14, 1, 1.2);
+  for (const st of z.strips) st.visible = true;
+};
+
+BUILD.bomber = (z) => {
+  const objs = [], red = std(0xb31414, 0.7), paper = std(0xc9a46a, 0.9), tape = std(0x101010, 0.8), strap = std(0x4a3320, 0.9), copper = std(0xc8782a, 0.5, 0.8);
+  const fuseTips = []; z.cos.bomber.tips = fuseTips; const tipMat = basic(0xffc040); z.cos.bomber.tipMat = tipMat;
+  const bundle = (zc, dir) => {
+    const g = new THREE.Group(); g.position.set(0, 0, zc); z.torso.add(g); objs.push(g);
+    for (let i = 0; i < 5; i++) { add(cyl(0.021, 0.021, 0.22, 8), i % 2 ? red : paper, g, -0.09 + i * 0.045, 0.37, 0); }
+    for (let i = 0; i < 4; i++) { add(cyl(0.021, 0.021, 0.22, 8), i % 2 ? paper : red, g, -0.067 + i * 0.045, 0.37, dir * 0.036); }
+    for (const y of [0.29, 0.45]) add(box(0.25, 0.03, 0.1), tape, g, 0, y, dir * 0.016);
+    // a fuse curling up from the middle stick, glowing at the tip
+    const fz = add(cyl(0.004, 0.004, 0.13, 5), std(0x2a2a22, 0.9), g, 0, 0.545, 0, 0, 0, 0.25 * dir);
+    const tip = add(sph(0.014), tipMat, g, 0.03, 0.605, 0); fuseTips.push(tip);
+    return g;
+  };
+  bundle(0.15, 1); bundle(-0.15, -1);
+  // bandolier straps crossing over the shoulders, and the wiring
+  for (const s of [-1, 1]) { objs.push(add(box(0.045, 0.62, 0.016), strap, z.torso, 0.0, 0.3, 0.165, 0, 0, s * 0.72)); objs.push(add(box(0.045, 0.62, 0.016), strap, z.torso, 0.0, 0.3, -0.165, 0, 0, -s * 0.72)); }
+  const det = add(box(0.1, 0.07, 0.03), std(0x1a1d22, 0.5, 0.4), z.torso, 0, 0.19, 0.215); objs.push(det);
+  const led = add(sph(0.011), basic(0xff1a1a), z.torso, 0.03, 0.2, 0.235); objs.push(led); z.cos.bomber.led = led;
+  for (const [x, c] of [[-0.05, 0xd8c020], [0.0, 0x2060d0], [0.05, 0xd02020]]) objs.push(add(cyl(0.004, 0.004, 0.14, 4), std(c, 0.6), z.torso, x, 0.265, 0.2, 0, 0, (x * 4)));
+  for (const s of [-1, 1]) objs.push(add(cyl(0.004, 0.004, 0.46, 4), std(0xd8c020, 0.6), z.torso, 0.205 * s, 0.34, 0, 0, 0, 0));   // a wire round the side to the back
+  objs.push(add(tor(0.2, 0.012, 16), copper, z.torso, 0, 0.12, 0, Math.PI / 2, 0, 0));    // a copper-wired belt
+  return objs;
+};
+APPLY.bomber = (z) => { z.torso.scale.set(1, 1, 1); };
+
+BUILD.leaper = (z) => {
+  const objs = [], pad = std(0x1a1a1c, 0.6, 0.2), wrap = std(0xd9d2bc, 0.95);
+  for (let i = 0; i < 2; i++) {
+    objs.push(add(box(0.14, 0.14, 0.07), pad, z.shin[i], 0, -0.02, 0.075));      // knee pads
+    objs.push(add(box(0.115, 0.1, 0.1), pad, z.fore[i], 0, -0.03, -0.055));       // elbow pads
+    objs.push(add(cyl(0.056, 0.056, 0.09, 10), wrap, z.fore[i], 0, -0.24, 0));    // wrapped wrists
+    objs.push(add(cyl(0.062, 0.058, 0.1, 10), wrap, z.shin[i], 0, -0.33, 0));     // taped ankles
+  }
+  return objs;
+};
+APPLY.leaper = (z) => { for (const m of z.armMeshes) m.scale.set(1, 1.1, 1); for (const m of z.thighMeshes) m.scale.set(1, 1.08, 1); for (const m of z.shinMeshes) m.scale.set(1, 1.08, 1); };
+
+BUILD.howler = (z) => {
+  const objs = [], gown = std(0xa9bccb, 0.95, 0, { side: THREE.DoubleSide }), sac = std(0xc9a0a0, 0.55);
+  z.cos.howler.gown = gown;
+  const skirt = add(cyl(0.215, 0.29, 0.62, 14, true), gown, z.pelvis, 0, -0.3, 0); objs.push(skirt);
+  objs.push(add(sph(0.085, 1.25, 1.4, 1.05), sac, z.head, 0, -0.04, 0.075));      // the swollen throat
+  for (let i = 0; i < 3; i++) objs.push(add(cyl(0.003, 0.003, 0.1, 4), std(0x7a2a3a, 0.7), z.head, -0.03 + i * 0.03, -0.035, 0.145, 0.1, 0, 0));   // veins
+  return objs;
+};
+APPLY.howler = (z) => { z.jaw.position.y = -0.085; z.eyes.scale.set(1.25, 1.25, 1.25); z.shirtMeshes[0].material = z.cos.howler.gown; };
+
+BUILD.spitter = (z) => {
+  const objs = [], hz = std(0xc9b21a, 0.85), acid = new THREE.MeshStandardMaterial({ color: 0x7dff3c, emissive: 0x3fb010, emissiveIntensity: 1.2, roughness: 0.3, transparent: true, opacity: 0.85 });
+  z.cos.spitter.hz = hz;
+  for (const s of [-1, 1]) objs.push(add(sph(0.052, 1, 1.4, 1), acid, z.head, 0.075 * s, -0.025, 0.06));          // acid sacs in the neck
+  objs.push(add(cyl(0.012, 0.007, 0.17, 6), acid, z.head, 0, -0.07, 0.1));                                          // a string of acid drool
+  objs.push(add(sph(0.016), acid, z.head, 0, -0.165, 0.1));
+  objs.push(add(tor(0.105, 0.03, 14), hz, z.torso, 0, 0.58, 0, Math.PI / 2, 0, 0));                                 // collar of a hood hanging down
+  objs.push(add(cyl(0.05, 0.05, 0.07, 10), std(0x303338, 0.6), z.torso, 0.05, 0.47, 0.13, Math.PI / 2, 0, 0));      // respirator on the chest
+  objs.push(add(box(0.12, 0.07, 0.05), std(0x44484f, 0.7), z.torso, -0.02, 0.47, 0.14));
+  return objs;
+};
+APPLY.spitter = (z) => { const hz = z.cos.spitter.hz; for (const m of z.shirtMeshes) m.material = hz; for (const m of z.pantMeshes) m.material = hz; for (const m of z.shoeMeshes) m.material = mat('rubberBoot', () => std(0x1f1f1c, 0.6)); };
+
+// ----------------------------------------------------------------------------------------------------------------------------------- bosses
+function apronTex() {
+  return canvasTex(256, 512, (c, w, h) => {
+    c.fillStyle = '#e9e4d6'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 160; i++) { c.fillStyle = `rgba(150,130,90,${Math.random() * 0.06})`; c.beginPath(); c.arc(Math.random() * w, Math.random() * h, 4 + Math.random() * 24, 0, TAU); c.fill(); }
+    const g = c.createLinearGradient(0, h * 0.5, 0, h); g.addColorStop(0, 'rgba(120,20,15,0)'); g.addColorStop(1, 'rgba(90,10,10,0.55)'); c.fillStyle = g; c.fillRect(0, h * 0.4, w, h * 0.6);   // soaked at the bottom
+    for (let i = 0; i < 90; i++) { const x = Math.random() * w, y = h * (0.15 + Math.random() * 0.85), r = 2 + Math.random() * 14; c.fillStyle = `rgba(${110 + Math.random() * 60},8,10,${0.55 + Math.random() * 0.4})`; c.beginPath(); c.ellipse(x, y, r, r * (0.7 + Math.random() * 0.5), Math.random() * 3, 0, TAU); c.fill(); if (Math.random() < 0.35) { c.fillRect(x - 1.5, y, 3, 12 + Math.random() * 50); } }   // splatters and runs
+    c.strokeStyle = 'rgba(70,6,6,0.5)'; c.lineWidth = 6; for (let i = 0; i < 4; i++) { c.beginPath(); c.moveTo(Math.random() * w, h * 0.5); c.lineTo(Math.random() * w, h); c.stroke(); }   // wiped hands
+  });
+}
+
+BUILD.butcher = (z) => {
+  const objs = [], white = std(0xe4dfd0, 0.95), steel = std(0x9ca2aa, 0.25, 0.95), blood = std(0x5a0606, 0.3, 0.1), wood = std(0x3a2616, 0.8);
+  // the apron: curved round the body, flaring below the waist, soaked in blood
+  const tex = apronTex(), apGeo = geo('apron', () => { const g = new THREE.PlaneGeometry(0.52, 1.0, 8, 10); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, 0.152 - 1.7 * x * x + Math.max(0, 0.2 - (y + 0.5)) * 0.0 + Math.max(0, -y) * 0.13); } g.computeVertexNormals(); return g; });
+  objs.push(add(apGeo, tex ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide }) : std(0xd8d0c0, 0.95, 0, { side: THREE.DoubleSide }), z.torso, 0, -0.0, 0.0));
+  objs[0].position.y = 0.02; objs[0].scale.set(1, 1.0, 1);
+  objs.push(add(tor(0.085, 0.014), std(0x8a7350, 0.9), z.torso, 0, 0.6, 0.0, Math.PI / 2, 0, 0));                 // neck loop
+  objs.push(add(box(0.44, 0.05, 0.31), std(0x7a6a4a, 0.9), z.torso, 0, 0.04, 0.0));                              // apron strings round the waist
+  for (const s of [-1, 1]) objs.push(add(box(0.03, 0.3, 0.012), white, z.torso, 0.1 * s, -0.06, -0.15, 0.2, 0, s * 0.15));   // ties hanging at the back
+  // butcher's hat, white rubber boots, a meat hook on the belt
+  objs.push(add(cyl(0.108, 0.118, 0.13, 14), white, z.head, 0, 0.275, -0.005)); objs.push(add(cyl(0.12, 0.12, 0.02, 14), white, z.head, 0, 0.215, -0.005));
+  objs.push(add(sph(0.016, 1, 1, 1), blood, z.head, 0.06, 0.28, 0.1));
+  for (let i = 0; i < 2; i++) objs.push(add(cyl(0.075, 0.085, 0.36, 10), std(0xdcdcd2, 0.45), z.shin[i], 0, -0.22, 0));
+  objs.push(add(tor(0.035, 0.007, 10), steel, z.torso, 0.2, 0.02, 0.06, 0, Math.PI / 2, 0)); objs.push(add(cyl(0.006, 0.006, 0.17, 5), steel, z.torso, 0.2, -0.08, 0.06));
+  // THE CLEAVER, upright in the right hand: heavy rectangular blade, a hole near the spine, an edge dark with blood
+  const cl = new THREE.Group(); z.fore[1].add(cl); objs.push(cl);
+  add(box(0.036, 0.036, 0.17), wood, cl, 0, -0.36, 0.0);
+  add(box(0.04, 0.04, 0.014), steel, cl, 0, -0.36, 0.088); add(box(0.04, 0.04, 0.014), steel, cl, 0, -0.36, -0.088);
+  add(box(0.012, 0.19, 0.34), steel, cl, 0, -0.37, 0.265);
+  add(box(0.014, 0.012, 0.34), std(0xe6eaee, 0.15, 1), cl, 0, -0.465, 0.265);                                   // the honed edge
+  add(cyl(0.022, 0.022, 0.016, 10), std(0x15161a, 0.9), cl, 0, -0.31, 0.38, 0, 0, Math.PI / 2);                    // the hole
+  add(box(0.0135, 0.075, 0.24), blood, cl, 0, -0.43, 0.27); add(box(0.0135, 0.1, 0.07), blood, cl, 0, -0.4, 0.4);   // blood on the edge and the tip
+  add(box(0.0135, 0.03, 0.12), blood, cl, 0, -0.33, 0.16);
+  const drip = add(cyl(0.005, 0.005, 0.08, 4), blood, cl, 0, -0.52, 0.34); drip.visible = true;
+  return objs;
+};
+APPLY.butcher = (z) => {
+  const tee = mat('butcherTee', () => std(0xe0dccf, 0.95)); z.shirtMeshes[0].material = tee; for (const m of z.strips) m.material = tee;
+  z.shirtMeshes[1].material = z.shirtMeshes[2].material = tee; z.shirtMeshes[1].scale.set(1, 0.6, 1); z.shirtMeshes[2].scale.set(1, 0.6, 1);   // rolled-up short sleeves
+  const pants = mat('butcherPants', () => std(0x2b2a2a, 0.9)); for (const m of z.pantMeshes) m.material = pants;
+  for (const m of z.armMeshes) m.scale.set(1.18, 1, 1.18); for (const m of z.foreMeshes) m.scale.set(1.12, 1, 1.12);
+  const boot = mat('butcherShoe', () => std(0xdcdcd2, 0.45)); for (const m of z.shoeMeshes) m.material = boot;
+  z.spikes.visible = false; z.ribs.visible = false; z.hair.visible = false;
+};
+
+BUILD.warden = (z) => {
+  const objs = [], navy = std(0x1b2433, 0.7), gold = std(0xc9a13a, 0.3, 0.9), black = std(0x101012, 0.6, 0.2), steel = std(0xb8bec6, 0.3, 0.9);
+  // peaked guard cap with a badge
+  objs.push(add(cyl(0.13, 0.125, 0.075, 14), navy, z.head, 0, 0.245, 0.005)); objs.push(add(cyl(0.118, 0.135, 0.06, 14), navy, z.head, 0, 0.29, 0.0)); objs.push(add(cyl(0.135, 0.135, 0.018, 14), black, z.head, 0, 0.222, 0.005));
+  objs.push(add(box(0.21, 0.01, 0.1), black, z.head, 0, 0.222, 0.135, 0.2, 0, 0)); objs.push(add(cyl(0.02, 0.02, 0.01, 5), gold, z.head, 0, 0.275, 0.128, Math.PI / 2, 0, 0));
+  // badge, epaulettes, belt and the ring of keys
+  objs.push(add(cyl(0.036, 0.036, 0.01, 5), gold, z.torso, 0.11, 0.43, 0.147, Math.PI / 2, 0, 0.3));
+  for (const s of [-1, 1]) { objs.push(add(box(0.11, 0.015, 0.075), gold, z.torso, 0.25 * s, 0.57, 0)); objs.push(add(box(0.11, 0.012, 0.07), navy, z.torso, 0.25 * s, 0.56, 0)); }
+  objs.push(add(box(0.47, 0.055, 0.3), black, z.torso, 0, 0.02, 0)); objs.push(add(box(0.06, 0.05, 0.012), gold, z.torso, 0, 0.02, 0.155));
+  objs.push(add(tor(0.052, 0.008, 12), steel, z.torso, 0.19, -0.04, 0.1, 0.3, 0.6, 0));
+  for (let i = 0; i < 5; i++) { const a = i * 1.2; objs.push(add(box(0.014, 0.075, 0.006), i % 2 ? gold : steel, z.torso, 0.19 + Math.cos(a) * 0.03, -0.1, 0.1 + Math.sin(a) * 0.03, 0, a, 0)); }
+  // a shackle chain slung across the chest
+  for (let i = 0; i < 9; i++) { const t = i / 8; objs.push(add(tor(0.026, 0.0065, 8), steel, z.torso, -0.2 + t * 0.4, 0.55 - t * 0.4, 0.15 - 0.018 * Math.sin(t * Math.PI), 0, i % 2 ? 0 : Math.PI / 2, 0.8)); }
+  // the stun baton: black, ringed grip, a crackling blue tip
+  const bt = new THREE.Group(); z.fore[1].add(bt); objs.push(bt);
+  add(cyl(0.02, 0.02, 0.28, 8), black, bt, 0, -0.36, 0.06, Math.PI / 2, 0, 0); add(cyl(0.028, 0.028, 0.46, 8), black, bt, 0, -0.36, 0.45, Math.PI / 2, 0, 0);
+  for (let i = 0; i < 3; i++) add(cyl(0.024, 0.024, 0.012, 8), steel, bt, 0, -0.36, -0.03 + i * 0.04, Math.PI / 2, 0, 0);
+  const glow = new THREE.MeshStandardMaterial({ color: 0x66aaff, emissive: 0x3a7cff, emissiveIntensity: 2.4, roughness: 0.3 }); z.cos.warden.glow = glow;
+  add(sph(0.034, 1, 1, 1.4), glow, bt, 0, -0.36, 0.7);
+  return objs;
+};
+APPLY.warden = (z) => {
+  const u = mat('wardenShirt', () => std(0x4b5b6e, 0.8)); for (const m of z.shirtMeshes) m.material = u;
+  const p = mat('wardenPants', () => std(0x1d2430, 0.8)); for (const m of z.pantMeshes) m.material = p;
+  const b = mat('wardenBoot', () => std(0x0e0e10, 0.5)); for (const m of z.shoeMeshes) m.material = b;
+  for (const m of z.armMeshes) m.scale.set(1.12, 1, 1.12); z.spikes.visible = false; z.ribs.visible = false; z.hair.visible = false;
+};
+
+BUILD.gravedigger = (z) => {
+  const objs = [], hat = std(0x1d1814, 0.95), brown = std(0x3a2d20, 0.95), steel = std(0x77726a, 0.5, 0.7), wood = std(0x6a4a2a, 0.85), dirt = std(0x4a3626, 1);
+  // wide-brimmed slouch hat that shadows the eyes
+  objs.push(add(cyl(0.1, 0.112, 0.12, 12), hat, z.head, 0, 0.26, 0)); objs.push(add(cyl(0.245, 0.245, 0.014, 18), hat, z.head, 0, 0.21, 0)); objs.push(add(cyl(0.115, 0.115, 0.03, 12), std(0x4a3a24, 0.9), z.head, 0, 0.225, 0));
+  // suspenders and a rope over the shoulder
+  for (const s of [-1, 1]) objs.push(add(box(0.03, 0.62, 0.012), std(0x151210, 0.9), z.torso, 0.085 * s, 0.3, 0.122));
+  objs.push(add(tor(0.23, 0.02, 16), std(0x9a8456, 0.95), z.torso, 0, 0.36, 0, 0.5, 0, 0.7));
+  // a lantern on the belt
+  objs.push(add(cyl(0.04, 0.04, 0.1, 8), basic(0xffb040), z.torso, -0.2, -0.06, 0.1)); objs.push(add(tor(0.04, 0.006, 8), steel, z.torso, -0.2, 0.0, 0.1, 0, 0, 0)); objs.push(add(cyl(0.045, 0.045, 0.012, 8), std(0x222222, 0.6, 0.6), z.torso, -0.2, -0.115, 0.1));
+  // THE SHOVEL: a long wooden handle and a worn steel spade caked with grave dirt
+  const sv = new THREE.Group(); z.fore[1].add(sv); objs.push(sv);
+  add(cyl(0.022, 0.022, 1.25, 8), wood, sv, 0, -0.36, 0.35, Math.PI / 2, 0, 0); add(box(0.15, 0.028, 0.05), wood, sv, 0, -0.36, 0.98);   // handle + D-grip
+  add(box(0.2, 0.012, 0.3), steel, sv, 0, -0.36, 1.12); add(cyl(0.03, 0.1, 0.06, 3), steel, sv, 0, -0.36, 1.31, Math.PI / 2, Math.PI, 0);
+  add(sph(0.05, 1.4, 0.5, 1), dirt, sv, 0.02, -0.37, 1.18); add(sph(0.035, 1, 0.5, 1), dirt, sv, -0.05, -0.37, 1.25);
+  return objs;
+};
+APPLY.gravedigger = (z) => {
+  const shirt = mat('gdShirt', () => std(0x4a3b2a, 0.95)); for (const m of z.shirtMeshes) m.material = shirt;
+  const pants = mat('gdPants', () => std(0x2c251d, 0.95)); for (const m of z.pantMeshes) m.material = pants;
+  const mud = mat('gdBoot', () => std(0x2a1f16, 1)); for (const m of z.shoeMeshes) m.material = mud;
+  for (const m of z.armMeshes) m.scale.set(1.15, 1, 1.15); z.spikes.visible = false; z.hair.visible = false;
+};
+
+BUILD.reaper = (z) => {
+  const objs = [], black = std(0x0b0b0f, 0.95, 0, { side: THREE.DoubleSide }), edge = std(0x1c2230, 0.9, 0, { side: THREE.DoubleSide }), steel = std(0xa9b3be, 0.2, 1), bone = std(0xcfc6a8, 0.6), shaft = std(0x2a2118, 0.8);
+  // hood: an open dome with the face showing; a long ragged robe that hides the legs; wide bell sleeves
+  const hood = geo('hood', () => { const g = new THREE.SphereGeometry(0.2, 16, 12, Math.PI / 2 + 0.75, TAU - 1.5, 0, Math.PI * 0.72); g.scale(1, 1.2, 1.15); return g; });
+  objs.push(add(hood, black, z.head, 0, 0.13, -0.03));
+  const robe = geo('robe', () => { const g = new THREE.CylinderGeometry(0.28, 0.52, 1.5, 18, 6, true), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < -0.72) p.setY(i, y - Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1) * 0.18); } g.computeVertexNormals(); return g; });
+  objs.push(add(robe, black, z.torso, 0, -0.1, -0.01));
+  objs.push(add(tor(0.285, 0.05, 18), edge, z.torso, 0, 0.62, 0, Math.PI / 2, 0, 0));
+  for (let i = 0; i < 2; i++) {
+    objs.push(add(cyl(0.075, 0.17, 0.42, 12, true), black, z.arm[i], 0, -0.2, 0)); objs.push(add(cyl(0.12, 0.2, 0.4, 12, true), black, z.fore[i], 0, -0.16, 0));
+    objs.push(add(sph(0.17, 1.1, 0.7, 1.1), black, z.arm[i], 0, 0.03, 0));
+  }
+  // THE SCYTHE: a tall dark snath held upright, and the long curved blade at the top
+  const sc = new THREE.Group(); z.fore[1].add(sc); objs.push(sc);
+  add(cyl(0.021, 0.024, 2.1, 8), shaft, sc, 0, -0.36, 0.5, Math.PI / 2, 0, 0); add(box(0.04, 0.12, 0.04), shaft, sc, 0, -0.36, 0.55);
+  const blade = geo('scytheBlade', () => {
+    const sh = new THREE.Shape(); sh.moveTo(0, 0.04); sh.quadraticCurveTo(0.42, 0.2, 0.9, -0.22); sh.quadraticCurveTo(0.45, 0.02, 0, -0.06); sh.lineTo(0, 0.04);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.014, bevelEnabled: false }); g.translate(0, 0, -0.007);
+    // shape x -> forward (-y of the forearm), shape y -> along the snath (+z), thickness -> x
+    g.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0))); return g;
+  });
+  add(blade, steel, sc, 0, -0.36, 1.52); add(box(0.03, 0.05, 0.1), shaft, sc, 0, -0.36, 1.5);
+  return objs;
+};
+APPLY.reaper = (z) => {
+  const robe = mat('reaperShirt', () => std(0x0b0b0f, 0.95)); for (const m of z.shirtMeshes) m.material = robe; for (const m of z.pantMeshes) m.material = robe;
+  z.face.map = null; z.face.bumpMap = null; z.face.color.setRGB(0.82, 0.8, 0.7);           // a bare skull
+  z.skin.color.setRGB(0.8, 0.77, 0.66);                                                       // bony hands
+  z.spikes.visible = false; z.ribs.visible = false; z.hair.visible = false; z.jaw.position.y = -0.045;
+  z.eyeBase = 0x8ae8ff; z.eyeMat.color.setHex(0x8ae8ff);
+};
+
+BUILD.titan = (z) => {
+  const objs = [], horn = std(0x2a2420, 0.5, 0.3), iron = std(0x2d2f33, 0.45, 0.85);
+  for (const s of [-1, 1]) {
+    objs.push(add(geo('horn', () => { const g = new THREE.ConeGeometry(0.07, 0.5, 8); g.translate(0, 0.25, 0); return g; }), horn, z.head, 0.1 * s, 0.24, -0.02, 0.2, 0, -s * 0.7));
+    objs.push(add(cyl(0.085, 0.085, 0.07, 10), iron, z.fore[s < 0 ? 0 : 1], 0, -0.26, 0));        // shackles
+    for (let i = 0; i < 4; i++) objs.push(add(tor(0.035, 0.009, 8), iron, z.fore[s < 0 ? 0 : 1], 0.02 * s, -0.33 - i * 0.045, -0.02 * i, 0, i % 2 ? 0 : Math.PI / 2, 0));
+  }
+  return objs;
+};
+APPLY.titan = (z) => { z.spikes.visible = true; };
+
+// ----------------------------------------------------------------------------------------------------------------------------------- entry point
+/** which look does this zombie get? (kind: walker / brute / runner / bloater [the bomber] / leaper / howler / spitter / boss) */
+export function lookFor(tier, kind, level) {
+  if (tier === 'titan') return 'titan';
+  if (tier === 'boss') return { 5: 'butcher', 10: 'warden', 15: 'gravedigger', 20: 'reaper' }[level] || 'warden';
+  return { brute: 'brute', runner: 'runner', bloater: 'bomber', leaper: 'leaper', howler: 'howler', spitter: 'spitter' }[kind] || null;
+}
+
+/** call from Zombie.reset(), after the random shirt / pants / skin have been picked */
+export function applyLook(z, name) {
+  z.cos = z.cos || {}; resetBody(z); z.look = name;
+  if (!name) return;
+  if (!z.cos[name]) { z.cos[name] = { objs: [] }; z.cos[name].objs = BUILD[name](z) || []; for (const o of z.cos[name].objs) o.visible = false; }
+  for (const o of z.cos[name].objs) o.visible = true;
+  if (APPLY[name]) APPLY[name](z);
+}
+
+/** per-frame life for the looks that have some: a bomber's fuse sparks and blinking detonator, a warden's baton crackle */
+export function tickLook(z, t) {
+  const c = z.cos && z.look && z.cos[z.look]; if (!c) return;
+  if (z.look === 'bomber') { if (c.tipMat) c.tipMat.color.setHex(Math.random() < 0.5 ? 0xffd060 : 0xff6a20); if (c.led) c.led.visible = Math.sin(t * (z.state === 'chase' ? 14 : 5)) > -0.2; if (c.tips) for (const tp of c.tips) tp.scale.setScalar(0.8 + Math.random() * 0.8); }
+  else if (z.look === 'warden' && c.glow) c.glow.emissiveIntensity = 1.6 + Math.random() * 1.8;
+}
