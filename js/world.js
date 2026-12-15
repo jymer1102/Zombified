@@ -34,6 +34,7 @@ class Nav {
   constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.bz = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); }
   cell(v) { return clamp(Math.floor((v - NAV_O) / CELL), 0, NAV_N - 1); }
   center(i) { return NAV_O + (i + 0.5) * CELL; }
+  centerOf(idx, out) { out.x = this.center(idx % NAV_N); out.z = this.center((idx / NAV_N) | 0); return out; }
   idx(x, z) { return this.cell(z) * NAV_N + this.cell(x); }
   // block every cell whose centre lies inside the box grown by pad (zombie radius)
   markBox(arr, c, pad, val) {
