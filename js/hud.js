@@ -81,7 +81,7 @@ export class Hud {
   prompt(t) { this.e.prompt.textContent = t; this.e.prompt.style.display = t ? 'block' : 'none'; }
   banner(text, secs = 3, color = '#c01818', long = false) { const b = this.e.banner; b.textContent = text; b.style.color = color; b.classList.toggle('long', !!long); b.classList.remove('show'); void b.offsetWidth; b.style.setProperty('--dur', secs + 's'); b.classList.add('show'); }
   hitmarker(kill) { const h = this.e.hm; h.classList.remove('pop', 'kill'); void h.offsetWidth; h.classList.add('pop'); if (kill) h.classList.add('kill'); }
-  popup(text, color = '#fff') { const d = document.createElement('div'); d.className = 'popup'; d.textContent = text; d.style.color = color; this.e.pop.appendChild(d); setTimeout(() => d.remove(), 1400); while (this.e.pop.children.length > 4) this.e.pop.firstChild.remove(); }
+  popup(text, color = '#fff', secs = 2.2) { const d = document.createElement('div'); d.className = 'popup'; d.textContent = text; d.style.color = color; d.style.animationDuration = secs + 's'; this.e.pop.appendChild(d); setTimeout(() => d.remove(), secs * 1000); while (this.e.pop.children.length > 4) this.e.pop.firstChild.remove(); }
   hurt(strength = 1) { this.flash = Math.min(1, this.flash + strength); }
   damageNumber(p, dmg, head) {
     if (this.floaters.length > 28 || !this.camera) return; const el = this.free.pop() || document.createElement('div'); el.className = 'dnum' + (head ? ' head' : ''); el.textContent = Math.round(dmg); this.e.nums.appendChild(el);
