@@ -17,10 +17,24 @@ public static class ZMaterials
         Flesh = "M_Flesh", EyeGlow = "M_EyeGlow";
     // Emissive
     public const string BulbWarm = "M_BulbWarm", LedRed = "M_LedRed", LedGreen = "M_LedGreen", AmmoGreen = "M_AmmoGreen", AmmoOlive = "M_AmmoOlive", Sign = "M_Sign";
+    // Set dressing (Art/ folder, built by Setup)
+    public const string Ground = "M_Ground", Plank0 = "M_Plank0", Plank1 = "M_Plank1", Plank2 = "M_Plank2", Frame = "M_Frame", Trim = "M_Trim";
+    public static string Plank(int i) { return i % 3 == 0 ? Plank0 : i % 3 == 1 ? Plank1 : Plank2; }
     // Decals
     public const string DecalBullet = "D_BulletHole", DecalScorch = "D_Scorch", DecalPool = "D_BloodPool";
     public static string DecalBlood(int i) { return "D_Blood" + i; }
-    public const int BloodVariants = 6;
+    public static string DecalBloodWall(int i) { return "D_BloodWall" + i; }
+    public static string DecalDrip(int i) { return "D_BloodDrip" + i; }
+    public static string DecalSmear(int i) { return "D_BloodSmear" + i; }
+    public static string DecalHand(int i) { return "D_BloodHand" + i; }
+    public static string DecalArc(int i) { return "D_BloodArc" + i; }
+    public static string DecalClaw(int i) { return "D_Claw" + i; }
+    public static string DecalCrack(int i) { return "D_Crack" + i; }
+    public static string DecalBlotch(int i) { return "D_Blotch" + i; }
+    public static string DecalStreak(int i) { return "D_Streak" + i; }
+    public static string DecalPuddle(int i) { return "D_Puddle" + i; }
+    public static string Graffiti(string id) { return "G_" + id; }
+    public const int BloodVariants = 5, BloodWallVariants = 3, DripVariants = 2, SmearVariants = 2, HandVariants = 2, ClawVariants = 2, BlotchVariants = 2, StreakVariants = 3;
     // Particles
     public const string PBlood = "P_Blood", PMist = "P_BloodMist", PDust = "P_Dust", PSmoke = "P_Smoke", PSpark = "P_Spark",
         PFlash = "P_Flash", PFire = "P_Fire", PTracer = "P_Tracer", PSplinter = "P_Splinter";
@@ -34,6 +48,15 @@ public static class ZMaterials
         m = Resources.Load<Material>("Zombified/Materials/" + name);
         if (m == null) m = Fallback(name);
         cache[name] = m;
+        return m;
+    }
+
+    /// <summary>Like Get, but returns null (no warning, no placeholder) when the material has not been built yet.</summary>
+    public static Material TryGet(string name)
+    {
+        if (cache.TryGetValue(name, out var m) && m != null) return m;
+        m = Resources.Load<Material>("Zombified/Materials/" + name);
+        if (m != null) cache[name] = m;
         return m;
     }
 
