@@ -43,9 +43,11 @@ public class BloodSystem : MonoBehaviour
     }
 
     class GrowingPool { public DecalProjector dp; public float t, dur, size; }
+    class GrowingRun { public DecalProjector dp; public float t, dur, len, width; }
 
-    DecalRing blood, holes, pools, scorches;
+    DecalRing blood, holes, pools, scorches, runs, arcs;
     readonly List<GrowingPool> growing = new List<GrowingPool>();
+    readonly List<GrowingRun> growingRuns = new List<GrowingRun>();
     GameObjectPool gibPool;
     int budget;
     LayerMask mask;
@@ -58,9 +60,12 @@ public class BloodSystem : MonoBehaviour
         holes = new DecalRing(Sub("BulletHoles"), 100);
         pools = new DecalRing(Sub("BloodPools"), 24);
         scorches = new DecalRing(Sub("Scorch"), 14);
+        runs = new DecalRing(Sub("BloodRuns"), 48);
+        arcs = new DecalRing(Sub("BloodArcs"), 16);
         mask = LayerUtil.ParticleWorldMask();
 
-        var t = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        var t = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        t.GetComponent<MeshFilter>().sharedMesh = ProceduralMesh.Chunk(0);   // lumpy chunk of meat (four variants, picked per gib)
         t.name = "GibTemplate"; t.transform.SetParent(Sub("Gibs"), false);
         t.GetComponent<MeshRenderer>().sharedMaterial = ZMaterials.Get(ZMaterials.Flesh);
         t.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
@@ -83,6 +88,15 @@ public class BloodSystem : MonoBehaviour
             if (g.dp != null) g.dp.size = new Vector3(s, s, 0.25f);
             if (g.t >= g.dur) growing.RemoveAt(i);
         }
+        // blood running down walls: the top stays put, the run slowly lengthens (and slows as it thickens)
+        for (int i = growingRuns.Count - 1; i >= 0; i--)
+        {
+            var g = growingRuns[i]; g.t += Time.deltaTime;
+            float k = Mathf.Clamp01(g.t / g.dur); k = 1f - (1f - k) * (1f - k) * (1f - k);
+            float h = Mathf.Lerp(0.08f, g.len, k);
+            if (g.dp != null) { g.dp.size = new Vector3(g.width, h, 0.25f); g.dp.pivot = new Vector3(0f, -h * 0.5f, 0.125f); }
+            if (g.t >= g.dur) growingRuns.RemoveAt(i);
+        }
     }
 
     // ---------------- public API ----------------
@@ -99,7 +113,10 @@ public class BloodSystem : MonoBehaviour
         if (zone == BodyZone.Head || killed) v.Emit(v.chunks, point, dir, 4 + n / 8, 2f, 7f, 38, 0.03f, 0.075f, 0.8f, 1.6f);
 
         if (Physics.Raycast(point, dir, out RaycastHit h, 6f, mask, QueryTriggerInteraction.Ignore))
+        {
             SpawnSplatDecal(h.point, h.normal, Random.Range(0.4f, 0.95f) * Mathf.Lerp(0.7f, 1.35f, k), true);
+            if ((zone == BodyZone.Head || killed) && Mathf.Abs(h.normal.y) < 0.6f && Random.value < 0.5f) Arc(h.point, h.normal, Random.Range(1.1f, 2.0f));
+        }
         if (Random.value < 0.7f && Physics.Raycast(point, Vector3.down, out h, 3f, mask, QueryTriggerInteraction.Ignore))
             SpawnSplatDecal(h.point, h.normal, Random.Range(0.25f, 0.7f), true);
 
@@ -109,9 +126,32 @@ public class BloodSystem : MonoBehaviour
     public void SpawnSplatDecal(Vector3 point, Vector3 normal, float size, bool ignoreBudget = false)
     {
         if (!ignoreBudget) { if (budget <= 0) return; budget--; }
-        int variant = Random.Range(0, ZMaterials.BloodVariants);
+        bool wall = Mathf.Abs(normal.y) < 0.5f;
+        Material mat = null;
+        if (wall) mat = ZMaterials.TryGet(ZMaterials.DecalBloodWall(Random.Range(0, ZMaterials.BloodWallVariants)));      // these have gravity runs painted in
+        if (mat == null) mat = ZMaterials.Get(ZMaterials.DecalBlood(Random.Range(0, ZMaterials.BloodVariants)));
         float aspect = Random.Range(0.85f, 1.2f);
-        blood.Spawn(point, normal, size * aspect, size, ZMaterials.Get(ZMaterials.DecalBlood(variant)), Random.Range(-18f, 18f), Random.Range(0.8f, 1f));
+        blood.Spawn(point, normal, size * aspect, size, mat, Random.Range(-18f, 18f), Random.Range(0.8f, 1f));
+        if (wall && size > 0.5f && Random.value < 0.5f) StartRun(point, normal, size);
+    }
+
+    /// <summary>A thin rivulet that creeps down a wall from a fresh splatter.</summary>
+    void StartRun(Vector3 point, Vector3 normal, float size)
+    {
+        var mat = ZMaterials.TryGet(ZMaterials.DecalDrip(Random.Range(0, ZMaterials.DripVariants)));
+        if (mat == null) return;
+        float len = Mathf.Clamp(size * Random.Range(1.2f, 2.4f), 0.5f, 1.8f), width = len * 0.25f;
+        var dp = runs.Spawn(point + Vector3.down * size * 0.12f, normal, width, 0.08f, mat, 0f, Random.Range(0.8f, 1f));
+        dp.pivot = new Vector3(0f, -0.04f, 0.125f);
+        growingRuns.Add(new GrowingRun { dp = dp, dur = Random.Range(7f, 16f), len = len, width = width });
+    }
+
+    /// <summary>Arterial spray fanning across a wall (head shots, throat cuts).</summary>
+    public void Arc(Vector3 point, Vector3 normal, float size)
+    {
+        var mat = ZMaterials.TryGet(ZMaterials.DecalArc(0));
+        if (mat == null) return;
+        arcs.Spawn(point, normal, size, size, mat, Random.Range(-50f, 50f), 1f, true);
     }
 
     public void SplatterAround(Vector3 center, float radius, int count, float sizeMin, float sizeMax)
@@ -184,8 +224,22 @@ public class BloodSystem : MonoBehaviour
 
 public class GibChunk : MonoBehaviour
 {
-    int decals;
-    public void ResetChunk() { decals = 0; }
+    int decals; Rigidbody rb; float nextDrip;
+    void Awake() { rb = GetComponent<Rigidbody>(); }
+    public void ResetChunk()
+    {
+        decals = 0;
+        var mf = GetComponent<MeshFilter>();
+        if (mf != null) mf.sharedMesh = ProceduralMesh.Chunk(Random.Range(0, 4));
+    }
+    void Update()
+    {
+        // a flying chunk trails drops of blood
+        if (rb == null || Time.time < nextDrip || rb.linearVelocity.sqrMagnitude < 4f) return;
+        nextDrip = Time.time + 0.06f;
+        var v = VfxHub.Instance;
+        if (v != null) v.Emit(v.drops, transform.position, Vector3.down, 1, 0.2f, 1.4f, 70, 0.012f, 0.03f, 0.5f, 0.9f);
+    }
     void OnCollisionEnter(Collision c)
     {
         if (decals >= 2 || BloodSystem.Instance == null || c.contactCount == 0) return;
