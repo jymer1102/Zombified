@@ -303,6 +303,17 @@ public static class ProceduralTextures
     {
         return Flipbook(cell, (u, v, f) => { float d = Vector2.Distance(new Vector2(u, v), new Vector2(0.5f, 0.5f)) * 2f; return Mathf.Pow(1f - Mathf.Clamp01(d), 1.6f); }, Color.white, additive);
     }
+    /// <summary>A crisp liquid droplet (hard edge, a touch thinner at the rim) - stretched along its velocity it becomes a believable streak of blood.</summary>
+    public static Texture2D FlipDrop(int cell = 64)
+    {
+        return Flipbook(cell, (u, v, f) =>
+        {
+            float d = Vector2.Distance(new Vector2(u, v), new Vector2(0.5f, 0.5f)) * 2f;
+            float body = 1f - SmoothStep(0.72f, 0.9f, d);
+            float rim = SmoothStep(0.45f, 0.85f, d) * 0.25f;
+            return Mathf.Clamp01(body * (0.98f - rim));
+        }, Color.white, false);
+    }
     public static Texture2D FlipPuff(int cell = 128, int seed = 1, bool additive = false)
     {
         return Flipbook(cell, (u, v, f) =>
