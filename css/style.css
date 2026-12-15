@@ -26,8 +26,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color:
 #hitmarker.pop { animation: hm 0.2s ease-out; } #hitmarker.kill i { background: #ff2a1a; }
 @keyframes hm { 0% { opacity: 1; transform: scale(1.5); } 100% { opacity: 0; transform: scale(0.9); } }
 #numbers { inset: 0; } .dnum { position: absolute; left: 0; top: 0; font-size: 24px; color: #ffe9b0; font-weight: bold; } .dnum.head { color: #ff3a28; font-size: 34px; }
-#popups { left: 50%; top: 56%; transform: translateX(-50%); text-align: center; } .popup { font-size: 32px; margin: 4px; animation: pop 1.4s forwards; letter-spacing: 2px; }
-@keyframes pop { 0% { opacity: 0; transform: translateY(10px) scale(0.8); } 12% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-40px); } }
+#popups { left: 50%; top: 56%; transform: translateX(-50%); text-align: center; } .popup { font-size: 32px; margin: 4px; animation: pop 2.2s forwards; letter-spacing: 2px; }
+@keyframes pop { 0% { opacity: 0; transform: translateY(10px) scale(0.8); } 9% { opacity: 1; transform: none; } 75% { opacity: 1; transform: translateY(-14px); } 100% { opacity: 0; transform: translateY(-40px); } }
 #topleft { left: 40px; top: 26px; } #level { font-size: 42px; color: var(--red); } #kills { font-size: 26px; }
 #score { right: 44px; top: 26px; font-size: 44px; }
 #bl { left: 44px; bottom: 34px; } #bl .cap { font-size: 20px; color: #a33; letter-spacing: 3px; } #hp { font-size: 84px; line-height: 0.95; }
