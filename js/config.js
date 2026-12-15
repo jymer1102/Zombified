@@ -22,18 +22,18 @@ export const bossHp = (level) => (level >= MAX_LEVEL ? 9000 : 1200 + level * 60)
 //   walker  - the basic zombie
 //   brute   - slow, tough, hits hard; goes into a rage when it is nearly dead
 //   runner  - fast but fragile: tests your aim and your nerves
-//   bloater - bursts when it dies and hurts everything around it: kill it at range (or next to other zombies)
+//   bloater (the BOMBER) - bursts when it dies and hurts everything around it: kill it at range (or next to other zombies)
 //   leaper  - crouches, then lunges in a straight line: move when you see it crouch
-//   howler  - its scream sends every zombie nearby into a rage: kill it first
+//   howler  - its scream sends every zombie nearby into a rage: kill it first (they only show up from wave 25)
 //   spitter - spits acid from a distance: keep moving, or take cover
 // Mutations (a knife, a riot shield) are on top of that and start at KNIFE_FROM / SHIELD_FROM.
 export const VARIANTS = {
   walker: { from: 1, label: 'WALKER' },
   brute: { from: 6, label: 'BRUTE', hint: 'BRUTES: SLOW, TOUGH, HIT HARD' },
   runner: { from: 6, label: 'RUNNER', hint: 'RUNNERS: FAST BUT FRAGILE' },
-  bloater: { from: 11, label: 'BLOATER', hint: 'BLOATERS BURST WHEN THEY DIE: SHOOT THEM FROM FAR AWAY' },
+  bloater: { from: 11, label: 'BOMBER', hint: 'BOMBERS: DYNAMITE STRAPPED ON, THEY BLOW UP WITHIN 3 FEET OF YOU' },
   leaper: { from: 16, label: 'LEAPER', hint: 'LEAPERS: WHEN THEY CROUCH, MOVE!' },
-  howler: { from: 21, label: 'HOWLER', hint: 'HOWLERS ENRAGE THE HORDE: KILL THEM FIRST' },
+  howler: { from: 25, label: 'HOWLER', hint: 'HOWLERS ENRAGE THE HORDE: KILL THEM FIRST' },
   spitter: { from: 21, label: 'SPITTER', hint: 'SPITTERS: KEEP MOVING OR TAKE COVER' },
 };
 /** the variants that are new on exactly this wave (they are announced and the first zombies of the wave are of these kinds) */
@@ -77,4 +77,3 @@ export const DROP_AMOUNT = { pistol: 24, ar: 60, shotgun: 12, sniper: 3, minigun
 export const SHOP = { sniper: 15000, rpg: 30000, minigun: 45000 };
 export const AMMO_PRICE = { sniper: 900, rpg: 2000, minigun: 1500 };
 export const AMMO_AMOUNT = { sniper: 3, rpg: 1, minigun: 150 };
-
