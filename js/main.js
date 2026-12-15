@@ -148,7 +148,7 @@ class Game {
     const P = this.player, camp = this.campaign;
     if (mode === 'new' || !camp) { this.score = 0; P.restore({ owned: { knife: true }, ammo: {}, grenades: 2 }); }
     else { this.score = camp.money || 0; P.restore(camp.loadout || { owned: { knife: true }, ammo: {}, grenades: 2 }); }
-    const got = P.grantForLevel(level); P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, Math.PI);
+    const got = P.grantForLevel(level); P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, Math.PI); P.updateCamera(0.0001);
     this.world.refreshStores(level, P.owned); this.world.refreshDrops(level, P.owned); this.supplyT = 45;
     this.saveCampaign(level);   // checkpoint: dying (or quitting) in this level brings you back here with this money and loadout
     this.flow0 = this.flow1 = null; this.flowT = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden'); document.body.classList.add('in-game');
@@ -282,7 +282,7 @@ class Game {
       this.paused = !P.locked;
       if (!this.paused) {
         this.stepSim(dt * (this.timeScale || 1)); if (this.victory) this.updateVictory(dt);   // (the victory sequence runs in real time, the game around it in slow motion)
-      } else { this.world.update(0.0001, this.time, this.camera, { x: P.x, y: P.y + 1, z: P.z }); }
+      } else { this.world.update(0.0001, this.time, this.camera, { x: P.x, y: P.y + 1, z: P.z }); P.updateCamera(0.0001); P.updateWeapons(0.0001, false); }   // the 'click to play' screen shows the real spawn view
       P.vm[P.cur].g.visible = !this.over && (P.cur !== 'sniper' || P.scopeAmt <= 0.5);
     } else if (this.world) {   // main menu: cinematic orbit
       this.menuT += dt * 0.05; this.camera.position.set(Math.cos(this.menuT) * 38, 6.5 + Math.sin(this.menuT * 1.7) * 1.5, Math.sin(this.menuT) * 38); this.camera.lookAt(0, 2.5, 0); this.camera.updateMatrixWorld();
