@@ -188,6 +188,8 @@ export class Gore {
     this.rubble.burst(x, 0.05, z, U, Math.round((burst ? 26 : 8) * k * P), 2, burst ? 8 : 4, burst ? 60 : 40, 0.035, 0.085, 0.9, 1.8);
     if (burst) this.chunks.burst(x, 0.05, z, U, Math.round(5 * P), 1, 3, 50, 0.04, 0.08, 0.8, 1.4);
   }
+  /** a big crack in the ground (a boss slam, a zombie prying its way out) */
+  crackAt(x, z, size = 2) { this.cracks.spawn({ x, y: 0, z }, { x: 0, y: 1, z: 0 }, size, size, 0, rand(0, TAU)); }
   emergeDust(x, z, k = 1) { const U = new THREE.Vector3(0, 1, 0), P = this.q.particles; this.dust.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 0.5, 2, 50, 0.25, 0.6, 0.8, 1.5); this.rubble.burst(x, 0.05, z, U, Math.max(1, Math.round(3 * k * P)), 1, 3.2, 45, 0.03, 0.06, 0.6, 1.2); }
   exitHole(p, n, surf) { this.dust.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 4, 0.4, 1.6, 35, 0.15, 0.3, 0.6, 1.1); if (surf === 'wood') this.splinters.burst(p.x, p.y, p.z, new THREE.Vector3(n.x, n.y, n.z), 8, 2, 6, 40, 0.012, 0.03, 0.4, 0.9); this.bulletHole(p, n, 0.14); }
 
