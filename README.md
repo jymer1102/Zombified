@@ -25,13 +25,14 @@ The **DOWNLOAD PC EDITION** button on the menu serves `downloads/Zombified-Unity
 4. Push to `main` (or run the workflow from the Actions tab).
 
 ## Browser edition
-**25 waves** on one city map. A boss every 5 waves (The Butcher, The Warden, The Gravedigger and The Reaper on waves 5, 10, 15 and 20) and, on wave 25, the giant final boss **The Unforsaken**, who throws and flips cars and tears buildings apart when you hide in them. Between waves there is a 30 second day to get ready (the **N** key skips it).
+**25 waves** on one city map. A boss every 5 waves (The Butcher with his bloody apron and cleaver, The Warden with his baton and ring of keys, The Gravedigger with his shovel and lantern, The Reaper with his scythe, on waves 5, 10, 15 and 20) and, on wave 25, the giant final boss **The Unforsaken**, who throws and flips cars and tears buildings apart when you hide in them. Between waves there is a 30 second day to get ready (the **N** key skips it).
 
 Waves are about skill, not numbers: a wave never has more than 25 zombies (10 on wave 1, growing slowly to 25; the boss comes on top). The difficulty comes from what is in the wave. A new kind of enemy arrives every 5 waves, right after each boss, and the old ones keep coming:
 - **Wave 6**: *brutes* (slow, tough, rage when nearly dead) and *runners* (fast but fragile).
-- **Wave 11**: *bloaters* (burst when killed: shoot them from far away, or use them as a bomb) and zombies with knives.
+- **Wave 11**: *bombers* (dynamite strapped to the chest and back: they blow up within 3 feet of you, or when shot: kill them from far away, or use one as a bomb) and zombies with knives.
 - **Wave 16**: *leapers* (the eyes flash when they crouch: move, then punish them while they are sprawled) and zombies with riot shields.
-- **Wave 21**: *howlers* (their scream enrages the horde: kill them first) and *spitters* (slow acid balls: keep moving or take cover).
+- **Wave 21**: *spitters* (slow acid balls: keep moving or take cover).
+- **Wave 25**: *howlers* (their scream enrages the horde: kill them first), together with the last boss.
 
 Zombies climb over crates, barriers and low boxes (and parked cars); bosses climb over crates and barriers too. Some of them come out of the ground in the middle of the map, not only at its edges. The eye colour tells the kind in the dark.
 
