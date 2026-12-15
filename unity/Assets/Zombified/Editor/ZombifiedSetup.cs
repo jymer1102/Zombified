@@ -259,7 +259,8 @@ public static class ZombifiedSetup
         var puff = Save(ProceduralTextures.FlipPuff(128, 1, false), "fb_puff", false, true, true, true);
         var puffAdd = Save(ProceduralTextures.FlipPuff(128, 2, true), "fb_puff_add", false, true, true, true);
         var star = Save(ProceduralTextures.FlipStar(128), "fb_star", false, true, true, true);
-        MakeParticleLit(ZMaterials.PBlood, soft, new Color(0.32f, 0.01f, 0.02f, 1f), 0.9f);
+        var drop = Save(ProceduralTextures.FlipDrop(64), "fb_drop", false, true, true, true);     // crisp droplets (the soft dots looked like fuzzy red dots)
+        MakeParticleLit(ZMaterials.PBlood, drop, new Color(0.28f, 0.005f, 0.012f, 1f), 0.95f);
         MakeParticleLit(ZMaterials.PMist, puff, new Color(0.3f, 0.01f, 0.02f, 0.55f), 0.2f);
         MakeParticleLit(ZMaterials.PDust, puff, new Color(0.5f, 0.48f, 0.44f, 0.6f), 0f);
         MakeParticleLit(ZMaterials.PSmoke, puff, new Color(0.2f, 0.2f, 0.22f, 0.75f), 0f);
@@ -270,7 +271,87 @@ public static class ZombifiedSetup
         var white = Save(ProceduralTextures.SolidWhite(), "white");
         MakeParticleUnlit(ZMaterials.PTracer, white, new Color(10f, 7f, 3f, 1f), true);
 
+        BuildArt();
         AssetDatabase.SaveAssets();
+    }
+
+    // ------------------------------------------------------------------ hand-made art (Assets/Zombified/Art)
+    const string ArtRoot = "Assets/Zombified/Art";
+
+    /// <summary>Configure the importer for one of the art PNGs and return it. Returns null if the file is not there.</summary>
+    static Texture2D ArtTex(string rel, bool normal, bool srgb, bool clamp, bool alpha, int maxSize = 2048)
+    {
+        string path = ArtRoot + "/" + rel;
+        if (!File.Exists(path)) return null;
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+        var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (imp == null) return null;
+        imp.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+        imp.sRGBTexture = srgb && !normal;
+        imp.wrapMode = clamp ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+        imp.mipmapEnabled = true; imp.anisoLevel = 8; imp.maxTextureSize = maxSize;
+        imp.alphaSource = alpha ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
+        imp.alphaIsTransparency = alpha;
+        imp.isReadable = false;
+        imp.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static Material MakeArtDecal(string matName, string stem, bool withNormal, bool withMask)
+    {
+        var albedo = ArtTex("Decals/" + stem + ".png", false, true, true, true, 1024);
+        if (albedo == null) return null;
+        var normal = withNormal ? ArtTex("Decals/" + stem + "_n.png", true, false, true, false, 1024) : null;
+        var mask = withMask ? ArtTex("Decals/" + stem + "_mask.png", false, false, true, false, 1024) : null;
+        var m = Create(matName, DecalShader);
+        m.SetTexture("_BaseColorMap", albedo); m.SetColor("_BaseColor", Color.white);
+        m.SetFloat("_AffectAlbedo", 1f); m.SetFloat("_AffectMetal", 0f); m.SetFloat("_AffectAO", 0f); m.SetFloat("_AffectEmission", 0f);
+        if (normal != null) { m.SetTexture("_NormalMap", normal); m.SetFloat("_AffectNormal", 1f); m.EnableKeyword("_NORMALMAP"); } else m.SetFloat("_AffectNormal", 0f);
+        if (mask != null) { m.SetTexture("_MaskMap", mask); m.SetFloat("_AffectSmoothness", 1f); m.EnableKeyword("_MASKMAP"); } else m.SetFloat("_AffectSmoothness", 0f);
+        ResetKeywords(m); EditorUtility.SetDirty(m); return m;
+    }
+
+    static void BuildArt()
+    {
+        if (!Directory.Exists(ArtRoot)) { Debug.Log("[Zombified] Assets/Zombified/Art not found - skipping hand-made art."); return; }
+
+        // ground (the brown texture) and weathered boards
+        var g = ArtTex("Surfaces/ground.png", false, true, false, false); var gn = ArtTex("Surfaces/ground_n.png", true, false, false, false);
+        if (g != null) MakeLit(ZMaterials.Ground, g, gn, Color.white, 0f, 0.2f, 1f);
+        var p = ArtTex("Surfaces/plank.png", false, true, false, false); var pn = ArtTex("Surfaces/plank_n.png", true, false, false, false);
+        if (p != null)
+        {
+            MakeLit(ZMaterials.Plank0, p, pn, Color.white, 0f, 0.22f, 1f);
+            MakeLit(ZMaterials.Plank1, p, pn, new Color(0.72f, 0.68f, 0.64f), 0f, 0.2f, 1f);
+            MakeLit(ZMaterials.Plank2, p, pn, new Color(1f, 0.9f, 0.82f), 0f, 0.24f, 1f);
+            MakeLit(ZMaterials.Frame, p, pn, new Color(1f, 0.72f, 0.5f), 0f, 0.3f, 1f);     // rust-brown painted frame
+        }
+
+        // graffiti: one alpha-blended material per image
+        if (Directory.Exists(ArtRoot + "/Graffiti"))
+            foreach (var f in Directory.GetFiles(ArtRoot + "/Graffiti", "graffiti_*.png"))
+            {
+                string name = Path.GetFileNameWithoutExtension(f); string id = name.Substring("graffiti_".Length);
+                var t = ArtTex("Graffiti/" + name + ".png", false, true, true, true, 2048);
+                if (t == null) continue;
+                var m = MakeLit(ZMaterials.Graffiti(id), t, null, Color.white, 0f, 0.3f);
+                Transparent(m, false, true);
+            }
+
+        // blood, grime and friends (these replace the old procedural decals of the same name)
+        for (int i = 0; i < ZMaterials.BloodVariants; i++) MakeArtDecal(ZMaterials.DecalBlood(i), "blood_" + i, true, true);
+        for (int i = 0; i < ZMaterials.BloodWallVariants; i++) MakeArtDecal(ZMaterials.DecalBloodWall(i), "blood_wall_" + i, true, true);
+        MakeArtDecal(ZMaterials.DecalPool, "blood_pool", true, true);
+        for (int i = 0; i < ZMaterials.DripVariants; i++) MakeArtDecal(ZMaterials.DecalDrip(i), "blood_drip_" + i, false, false);
+        for (int i = 0; i < ZMaterials.SmearVariants; i++) MakeArtDecal(ZMaterials.DecalSmear(i), "blood_smear_" + i, false, false);
+        for (int i = 0; i < ZMaterials.HandVariants; i++) MakeArtDecal(ZMaterials.DecalHand(i), "blood_hand_" + i, false, false);
+        MakeArtDecal(ZMaterials.DecalArc(0), "blood_arc_0", false, false);
+        for (int i = 0; i < ZMaterials.ClawVariants; i++) MakeArtDecal(ZMaterials.DecalClaw(i), "claw_" + i, false, false);
+        MakeArtDecal(ZMaterials.DecalCrack(0), "crack_0", false, false);
+        for (int i = 0; i < ZMaterials.BlotchVariants; i++) MakeArtDecal(ZMaterials.DecalBlotch(i), "grime_blotch_" + i, false, false);
+        for (int i = 0; i < ZMaterials.StreakVariants; i++) MakeArtDecal(ZMaterials.DecalStreak(i), "grime_streak_" + i, false, false);
+        MakeArtDecal(ZMaterials.DecalPuddle(0), "puddle_0", false, true);       // glossy: reflects in ray tracing
+        Debug.Log("[Zombified] Hand-made art imported (ground, boards, graffiti, blood, grime).");
     }
 
     // ------------------------------------------------------------------ HDRP asset
