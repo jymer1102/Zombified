@@ -8,7 +8,7 @@ using UnityEngine.UI;
 /// street props, cars, barrels, ammo, supply station, perimeter, and bakes the NavMesh.
 /// Seeded by level number so every level has its own layout.
 /// </summary>
-public class LevelGenerator : MonoBehaviour
+public partial class LevelGenerator : MonoBehaviour
 {
     public int level = 1;
     public Vector3 playerStart = new Vector3(0, 0.1f, -44f);
@@ -27,6 +27,8 @@ public class LevelGenerator : MonoBehaviour
     public void Generate(bool bakeNav = true)
     {
         rng = new System.Random(1337 + level * 91);
+        drng = new System.Random(9100 + level * 53);   // cosmetic randomness only, so the map layout stays exactly what it was
+        slots.Clear(); infos.Clear();
         root = new GameObject("World").transform;
         Ground(); Perimeter(); SupplyStation();
         float[] g = { -30f, 0f, 30f };
@@ -38,6 +40,7 @@ public class LevelGenerator : MonoBehaviour
             Building(new Vector3(x + R(-1.5f, 1.5f), 0, z + R(-1.5f, 1.5f)));
         }
         StreetLamps(); Cars(); Barrels(); Clutter(); Pickups();
+        Decorate();
         Physics.SyncTransforms();
         if (bakeNav) { BakeNavMesh(); MakeSpawnPoints(); }
     }
@@ -75,7 +78,8 @@ public class LevelGenerator : MonoBehaviour
     // ------------------------------------------------------------ ground & boundaries
     void Ground()
     {
-        Box("Ground", new Vector3(0, -0.5f, 0), new Vector3(Half * 2 + 30f, 1f, Half * 2 + 30f), ZMaterials.Asphalt, SurfaceType.Dirt, true, 4f);
+        string gm = ZMaterials.TryGet(ZMaterials.Ground) != null ? ZMaterials.Ground : ZMaterials.Asphalt;   // the brown ground texture (Art/Surfaces) once Setup has been re-run
+        Box("Ground", new Vector3(0, -0.5f, 0), new Vector3(Half * 2 + 30f, 1f, Half * 2 + 30f), gm, SurfaceType.Dirt, true, 4f);
     }
 
     void Perimeter()
@@ -159,13 +163,14 @@ public class LevelGenerator : MonoBehaviour
         Vector3[] dirs = { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
         float[] lens = { w, d, w, d };
         int doorSide = rng.Next(4);
+        var info = new BuildingInfo { tr = b, c = c, w = w, d = d, floors = floors, fh = fh, starts = starts, dirs = dirs, lens = lens, doorSide = doorSide, doorT = -1f };
 
         for (int f = 0; f < floors; f++)
             for (int s = 0; s < 4; s++)
             {
                 var holes = new List<Hole>();
                 float L = lens[s];
-                if (f == 0 && s == doorSide) { float dc = R(L * 0.3f, L * 0.7f); holes.Add(new Hole { x0 = dc - 0.85f, x1 = dc + 0.85f, y0 = 0f, y1 = 2.4f }); }
+                if (f == 0 && s == doorSide) { float dc = R(L * 0.3f, L * 0.7f); holes.Add(new Hole { x0 = dc - 0.85f, x1 = dc + 0.85f, y0 = 0f, y1 = 2.4f }); info.doorT = dc; }
                 int wins = rng.Next(1, 3); float last = 0.8f;
                 for (int k = 0; k < wins; k++)
                 {
@@ -173,11 +178,18 @@ public class LevelGenerator : MonoBehaviour
                     bool clash = false; foreach (var h in holes) if (wc + 1f > h.x0 - 1f && wc - 1f < h.x1 + 1f) clash = true;
                     if (clash) continue;
                     holes.Add(new Hole { x0 = wc - 0.75f, x1 = wc + 0.75f, y0 = 1.0f, y1 = 2.25f });
-                    if (Chance(0.55f)) Planks(starts[s] + dirs[s] * wc + Vector3.up * (f * fh + 1.6f), dirs[s], b);
+                    Vector3 winC = starts[s] + dirs[s] * wc + Vector3.up * (f * fh + 1.625f), winOut = Vector3.Cross(Vector3.up, dirs[s]);
+                    bool boarded = Chance(0.55f);
+                    WindowFrame(winC, dirs[s], winOut, 1.5f, 1.25f, b, boarded);
+                    if (boarded) Barricade(winC, dirs[s], winOut, 1.5f, 1.25f, b);
                     last = wc + 1.8f;
                 }
+                holes.Sort((ha, hb) => ha.x0.CompareTo(hb.x0));
+                AddSlots(info, f, s, L, holes);
                 Wall(b, starts[s], dirs[s], L, f * fh, fh, th, holes, wallMat);
+                if (f == 0 && s == doorSide && info.doorT >= 0f) DoorDetail(starts[s] + dirs[s] * info.doorT, dirs[s], Vector3.Cross(Vector3.up, dirs[s]), b);
             }
+        FacadeDetail(b, starts, dirs, lens, floors, fh, c);
 
         // upper slab with stair hole, roof
         float stairX = x0 + 0.6f, stairZ = z0 + 1.65f; const int steps = 16; float run = 0.28f, rise = (fh - 0.12f) / steps;
@@ -191,8 +203,11 @@ public class LevelGenerator : MonoBehaviour
                 float hgt = rise * (i + 1);
                 Box("Step", new Vector3(stairX + run * (i + 0.5f), 0.12f + hgt / 2, stairZ), new Vector3(run, hgt, 1.2f), ZMaterials.Concrete, SurfaceType.Concrete, true, 1f, null, b);
             }
+            StairDetail(b, stairX, stairZ, steps, run, rise);
+            info.hasStairs = true; info.stairX = stairX; info.stairZ = stairZ; info.steps = steps; info.run = run; info.rise = rise;
         }
         Box("Roof", new Vector3(c.x, floors * fh + 0.15f, c.z), new Vector3(w + 0.6f, 0.3f, d + 0.6f), ZMaterials.Roof, SurfaceType.Concrete, true, 3f, null, b);
+        RoofDetail(b, c, w, d, floors, fh);
 
         // interior partition with a doorway
         { var holes = new List<Hole>(); float dc = R(2f, w - 2f); holes.Add(new Hole { x0 = dc - 0.65f, x1 = dc + 0.65f, y0 = 0, y1 = 2.3f });
@@ -224,6 +239,7 @@ public class LevelGenerator : MonoBehaviour
             }
         }
         interiorPoints.Add(new Vector3(c.x, 1f, c.z));
+        infos.Add(info);
         if (Chance(0.8f)) PickupAt(new Vector3(R(x0 + 1.5f, x1 - 1.5f), 0.12f, R(z0 + 1.5f, z1 - 1.5f)));
     }
 
@@ -231,13 +247,6 @@ public class LevelGenerator : MonoBehaviour
     {
         if (xb - xa < 0.05f || zb - za < 0.05f) return;
         Box("UpperSlab", new Vector3((xa + xb) / 2, topY - 0.15f, (za + zb) / 2), new Vector3(xb - xa, 0.3f, zb - za), ZMaterials.Concrete, SurfaceType.Concrete, true, 2f, null, parent);
-    }
-
-    void Planks(Vector3 center, Vector3 dir, Transform parent)
-    {
-        var rot = Quaternion.LookRotation(dir);
-        Box("Plank", center + Vector3.up * 0.25f, new Vector3(0.04f, 0.18f, 1.7f), ZMaterials.Wood, SurfaceType.Wood, false, 1f, rot * Quaternion.Euler(0, 0, R(-8, 8)), parent);
-        Box("Plank", center - Vector3.up * 0.15f, new Vector3(0.04f, 0.18f, 1.7f), ZMaterials.Wood, SurfaceType.Wood, false, 1f, rot * Quaternion.Euler(0, 0, R(-8, 8)), parent);
     }
 
     // ------------------------------------------------------------ props
