@@ -5,25 +5,28 @@ import { FH } from './world.js';
 import { WEAPONS, randomCone, ammoRoom } from './combat.js';
 import { WEAPON_ORDER, UNLOCK, STORE_OPEN, AMMO_LABEL, GUN_LABEL } from './config.js';
 import { Binds, isReserved } from './keys.js';
+import { makeGlove } from './glove.js';
 
 const EYE = [1.62, 1.0, 0.45], HEIGHT = [1.8, 1.15, 0.6];
-// Knife slash: wind-up (blade pulled back and up), a fast diagonal cut that is at full speed when it connects, follow-through, then a smooth return to rest.
-// The poses are [time 0..1, px, py, pz, ex, ey, ez]: position / rotation offsets from the rest pose. A spline runs smoothly through them (no sudden stops
-// between poses); `d` (+1 / -1) mirrors the cut so the slashes alternate left-to-right and right-to-left.
-const SWING_TIME = 0.4, SWING_HIT = 0.2;   // seconds for the whole slash / when the blade connects (the middle of the cut)
-const SWING_KEYS = [[0, 0, 0, 0, 0, 0, 0], [0.25, 0.11, 0.06, 0.07, -0.3, -0.85, -0.55], [0.45, 0, -0.01, -0.15, 0.12, 0, 0.35], [0.62, -0.15, -0.07, -0.1, 0.42, 1.05, 0.85], [1, 0, 0, 0, 0, 0, 0]];
-const _sw = [0, 0, 0, 0, 0, 0];
-/** offsets of the knife at slash progress u (0..1): a cubic Hermite spline through SWING_KEYS; returns a shared array [px, py, pz, ex, ey, ez] */
+// Knife slash: a natural side-to-side cut. The hand pulls out and back to one side with the blade cocked over, whips across the screen at full speed
+// (the edge leads, the blade rolls into the cut), follows through, then settles back to rest. `d` (+1 / -1) mirrors it so slashes alternate sides.
+// Each pose is [time 0..1, px, py, pz, wipe, pitch, yaw, roll]: position offsets from the rest pose, then three rotations in VIEW space
+// (wipe = swing across the screen like a windscreen wiper, pitch = lean the blade forward, yaw) and `roll` = a roll of the knife about its own blade.
+// A spline runs smoothly through them (no sudden stops between poses).
+const SWING_TIME = 0.46, SWING_HIT = 0.21;   // seconds for the whole slash / when the blade crosses the middle of the cut
+const SWING_KEYS = [[0, 0, 0, 0, 0, 0, 0, 0], [0.30, 0.10, 0.025, 0.05, -0.85, 0.15, -0.15, -0.9], [0.46, 0, -0.005, -0.10, -0.05, -0.30, 0.05, 0.5], [0.58, -0.13, -0.01, -0.07, 0.95, -0.15, 0.20, 1.2], [0.78, -0.15, 0, -0.03, 1.05, 0, 0.2, 1.0], [1, 0, 0, 0, 0, 0, 0, 0]];
+const _sw = [0, 0, 0, 0, 0, 0, 0], _qs = new THREE.Quaternion(), _es = new THREE.Euler(0, 0, 0, 'YXZ');
+/** knife offsets at slash progress u (0..1): a cubic Hermite spline through SWING_KEYS; returns a shared array [px, py, pz, wipe, pitch, yaw, roll] */
 function swingPose(u, d) {
   const K = SWING_KEYS; let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++;
   const a = K[i], b = K[i + 1], h = b[0] - a[0], t = clamp((u - a[0]) / h, 0, 1), t2 = t * t, t3 = t2 * t;
   const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
-  for (let j = 0; j < 6; j++) {
+  for (let j = 0; j < 7; j++) {
     const pa = a[j + 1], pb = b[j + 1];
     const ma = i === 0 ? 0 : (pb - K[i - 1][j + 1]) / (b[0] - K[i - 1][0]), mb = i + 2 >= K.length ? 0 : (K[i + 2][j + 1] - pa) / (K[i + 2][0] - a[0]);   // slopes; zero at both ends = starts and ends at rest
     _sw[j] = h00 * pa + h10 * h * ma + h01 * pb + h11 * h * mb;
   }
-  _sw[0] *= d; _sw[4] *= d; _sw[5] *= d;   // x, yaw and roll mirror with the slash direction
+  _sw[0] *= d; _sw[3] *= d; _sw[5] *= d; _sw[6] *= d;   // x, wipe, yaw and roll mirror with the slash direction
   return _sw;
 }
 const SLIDE_T = 1.05;                 // seconds a slide lasts (was 0.85)
@@ -120,10 +123,10 @@ export class Player {
       const m = new THREE.Mesh(geo, mat); m.position.set(x, y, -z); m.rotation.x = -rx; grp.add(m); return m;
     };
     const arms = (grp, two, rh, lh, lgrp = grp) => {
-      const hand = (G, h) => { part(G, 0.05, 0.075, 0.075, h[0], h[1], h[2], glove); part(G, 0.052, 0.02, 0.05, h[0], h[1] + 0.045, h[2] - 0.004, steel);   // palm + knuckle plate
-        for (let i = 0; i < 4; i++) part(G, 0.011, 0.012, 0.05, h[0] - 0.02 + i * 0.0135, h[1] - 0.012, h[2] + 0.052, glove, 0.1); };   // fingers
-      hand(grp, rh); part(grp, 0.065, 0.065, 0.36, rh[0] + 0.025, rh[1] - 0.06, rh[2] - 0.2, sleeve, 0.2); part(grp, 0.07, 0.07, 0.03, rh[0] + 0.018, rh[1] - 0.045, rh[2] - 0.065, cuff, 0.2);
-      if (two) { hand(lgrp, lh); part(lgrp, 0.065, 0.065, 0.4, lh[0] - 0.05, lh[1] - 0.07, lh[2] - 0.24, sleeve, 0.2); part(lgrp, 0.07, 0.07, 0.03, lh[0] - 0.04, lh[1] - 0.05, lh[2] - 0.08, cuff, 0.2); }
+      // tactical gloves coming out of rolled jacket sleeves (js/glove.js); the thumb sits on the side towards the middle of the weapon
+      const put = (G, h, sl) => { const gl = makeGlove(h[0] > 0 ? -1 : 1, sl); gl.position.set(h[0], h[1], -h[2]); G.add(gl); };
+      put(grp, rh, { dx: 0.025, dy: -0.06, dz: 0.2, len: 0.36 });
+      if (two) put(lgrp, lh, { dx: -0.05, dy: -0.07, dz: 0.24, len: 0.4 });
     };
     // z-axis cylinder (z is forward, like part())
     const cyl = (grp, r, len, x, y, z, mat, rTop = r) => { const geo = new THREE.CylinderGeometry(rTop, r, len, 14); geo.rotateX(-Math.PI / 2); const m = new THREE.Mesh(geo, mat); m.position.set(x, y, -z); grp.add(m); return m; };
@@ -265,7 +268,7 @@ export class Player {
     g.shake(W.shakeDur || 0.08, W.shake); g.zombies.noise(this.x, this.z, W.noise);
     g.audio.play(W.snd || 'pistol', { vol: 1, rate: rand(0.94, 1.06), jitter: false });
     if (this.cur === 'shotgun') this.pumpAt = g.time + 0.28; if (this.cur === 'sniper') this.boltAt = g.time + 0.2;
-    if (res.hit) { g.hud.hitmarker(res.killed); if (res.head) g.hud.popup(res.killed ? 'HEADSHOT KILL' : 'HEADSHOT', '#ff4030'); g.audio.play('hit', { vol: res.killed ? 0.7 : 0.45, rate: res.killed ? 0.8 : 1, jitter: false }); if (!res.killed) g.addScore(10); }
+    if (res.hit) { g.hud.hitmarker(res.killed); if (res.head) g.hud.popup(res.killed ? 'HEADSHOT KILL' : 'HEADSHOT', '#ff4030'); if (!res.killed) g.addScore(10); }
   }
   ejectShell(vm, type) {
     let s = this.shells.find((x) => x.st === 0); if (!s) { s = this.shells.reduce((a, b) => (a.age > b.age ? a : b)); }   // reuse the oldest one
@@ -291,7 +294,7 @@ export class Player {
     }
   }
   melee(W) {
-    const g = this.g; this.reveal(12); g.zombies.noise(this.x, this.z, 12); this.nextFire = g.time + 1 / W.rate; this.swing = 0; this.swingDir *= -1; g.audio.play('knife', { vol: 0.7, rate: rand(0.9, 1.15) }); this.pendingMelee = g.time + SWING_HIT;
+    const g = this.g; this.reveal(12); g.zombies.noise(this.x, this.z, 12); this.nextFire = g.time + 1 / W.rate; this.swing = 0; this.swingDir *= -1; g.audio.play('knife', { vol: 0.55, rate: rand(0.92, 1.1) }); g.audio.play('shing', { vol: 0.2, rate: rand(0.96, 1.08), delay: 0.15 }); this.pendingMelee = g.time + SWING_HIT;
   }
   doMelee() {
     const g = this.g, W = WEAPONS.knife, cam = g.camera, d = new THREE.Vector3(); cam.getWorldDirection(d); const r = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion); let best = null;
@@ -301,7 +304,7 @@ export class Player {
     const zm = best.zone === 'head' ? (z.big ? 1.3 : W.head) : best.zone === 'arm' ? 0.7 : best.zone === 'leg' ? 0.75 : 1;
     const toZ = new THREE.Vector3(z.p.x - this.x, 0, z.p.z - this.z).normalize(), face = new THREE.Vector3(Math.sin(z.yaw), 0, Math.cos(z.yaw)); const back = face.dot(toZ) > 0.5 ? 2 : 1;
     const killed = z.applyHit({ damage: W.damage * zm * back, point: pt, normal: { x: -d.x, y: -d.y, z: -d.z }, dir: { x: d.x, y: d.y, z: d.z }, zone: best.zone, force: 4, melee: true });
-    g.hud.hitmarker(killed); g.shake(0.1, 0.04); g.audio.play('hit', { vol: 0.6, rate: 0.7, jitter: false }); if (!killed) g.addScore(10);
+    g.hud.hitmarker(killed); g.shake(0.1, 0.04); if (!killed) g.addScore(10);
   }
 
   // ---------------- interaction (pick-ups and the stores) ----------------
@@ -387,7 +390,7 @@ export class Player {
     this.floor = this.y > FH - 1 && w.buildingAt(this.x, this.z, 0.6) ? 1 : 0;   // an upper floor only counts inside a building (so the roof of the hull in the plaza is still the street level) this.stairs = this.floor ? w.stairsAt(this.x, this.z) : null; if (this.floor && !this.stairs) this.stairs = this.lastStairs || null; else if (this.stairs) this.lastStairs = this.stairs;
     this.eye = damp(this.eye, g.over ? 0.3 : this.sliding > 0 ? 0.9 : EYE[this.stance], g.over ? 3 : 12, dt); this.eyeY = this.y + this.eye;
     // footsteps
-    if (this.grounded && this.moving) { this.stepDist += this.vel.length() * dt; const iv = this.stance ? 1.3 : this.sprinting ? 2.8 : 1.9; if (this.stepDist > iv) { this.stepDist = 0; g.audio.play('step', { vol: this.stance ? 0.18 : this.sprinting ? 0.5 : 0.35, jitter: true }); } }
+    if (this.grounded && this.moving) { this.stepDist += this.vel.length() * dt; const iv = this.stance ? 1.3 : this.sprinting ? 2.8 : 1.9; if (this.stepDist > iv) { this.stepDist = 0; const inside = g.world.buildingAt(this.x, this.z, -0.1) || this.floor > 0; this.foot = !this.foot; g.audio.play(inside ? 'stepIn' : 'stepOut', { vol: (this.stance ? 0.2 : this.sprinting ? 0.55 : 0.38) * (this.foot ? 1 : 0.88), rate: (this.foot ? 1 : 0.94) * (this.sprinting ? 1.06 : 1), jitter: true }); } }
     // recoil recovery
     if (g.time - this.lastShot > 0.12 && this.recoilDebt > 0.0005) { const s = Math.min(this.recoilDebt, this.recoilDebt * 6 * dt + 0.0004); this.pitch -= s * 0.5; this.recoilDebt -= s; }
     this.bloom = Math.max(0, this.bloom - (WEAPONS[this.cur].bloomRec || 5) * dt);
@@ -395,6 +398,31 @@ export class Player {
     this.updateShells(dt);
     if (this.muzzleLightT > 0) { this.muzzleLightT -= Math.min(dt, 0.02); if (this.muzzleLightT <= 0) this.muzzleLight.intensity = 0; }
     if (this.vmLightT > 0) { this.vmLightT -= Math.min(dt, 0.02); if (this.vmLightT <= 0) this.vmLight.intensity = 0; }
+  }
+
+  /** a short glowing crescent behind the blade during the cut */
+  updateTrail(vm, dt) {
+    const parent = vm.g.parent; if (!parent) return;
+    if (!this.trail) {
+      const N = 14, geo = new THREE.BufferGeometry(), pos = new Float32Array(N * 6), col = new Float32Array(N * 6), idx = [];
+      for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage)); geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, side: THREE.DoubleSide }));
+      m.frustumCulled = false; m.renderOrder = 999; m.visible = false; parent.add(m); this.trail = { m, N, pts: [], pos, col };
+    }
+    const T = this.trail;
+    if (this.cur === 'knife' && this.swing > 0.3 && this.swing < 0.74) {
+      vm.g.updateMatrixWorld(true);
+      const a = parent.worldToLocal(vm.g.localToWorld(new THREE.Vector3(0, 0.012, -0.31))), b = parent.worldToLocal(vm.g.localToWorld(new THREE.Vector3(0, 0.01, -0.16)));
+      T.pts.unshift({ a, b, age: 0 }); if (T.pts.length > T.N) T.pts.pop();
+    }
+    for (const p of T.pts) p.age += dt; while (T.pts.length && T.pts[T.pts.length - 1].age > 0.2) T.pts.pop();
+    T.m.visible = T.pts.length > 1 && this.cur === 'knife'; if (!T.m.visible) return;
+    for (let i = 0; i < T.N; i++) {
+      const p = T.pts[Math.min(i, T.pts.length - 1)], k = Math.pow(Math.max(0, 1 - p.age / 0.2), 1.6) * (i < T.pts.length ? 1 : 0);
+      T.pos.set([p.a.x, p.a.y, p.a.z, p.b.x, p.b.y, p.b.z], i * 6); T.col.set([0.62 * k, 0.78 * k, 1.0 * k, 0.12 * k, 0.16 * k, 0.24 * k], i * 6);
+    }
+    T.m.geometry.attributes.position.needsUpdate = true; T.m.geometry.attributes.color.needsUpdate = true;
   }
 
   updateWeapons(dt, active) {
@@ -423,9 +451,11 @@ export class Player {
     const e = vm.rot.clone().lerp(vm.adsRot, this.aim); e.x += this.kick * 0.08 + this.swayY * 1.2; e.y += this.swayX * 1.2;
     const ra = 1 - this.raise, rs = ra * ra * (3 - 2 * ra); p.x += 0.02 * rs; p.y -= 0.22 * rs; p.z += 0.06 * rs; e.x -= 0.61 * rs; e.z += 0.2 * rs;
     if (this.reloadAnim > 0) { const s = Math.sin(this.reloadAnim * Math.PI); p.x -= 0.03 * s; p.y -= 0.13 * s; p.z += 0.03 * s; e.x -= 0.49 * s; e.y += 0.17 * s; e.z += 0.66 * s; }
-    if (this.swing < 1) { const q = swingPose(this.swing, this.swingDir); p.x += q[0]; p.y += q[1]; p.z += q[2]; e.x += q[3]; e.y += q[4]; e.z += q[5]; }
+    let swQ = null;
+    if (this.swing < 1) { const q = swingPose(this.swing, this.swingDir); p.x += q[0]; p.y += q[1]; p.z += q[2]; e.z += q[6]; swQ = _qs.setFromEuler(_es.set(q[4], q[5], q[3], 'YXZ')); }
     if (this.sprinting && this.aim < 0.1) { p.x += 0.03; p.y -= 0.05; e.x -= 0.2; e.y += 0.38; }
-    vm.g.position.copy(p); vm.g.rotation.set(e.x, e.y, e.z);
+    vm.g.position.copy(p); vm.g.rotation.set(e.x, e.y, e.z); if (swQ) vm.g.quaternion.premultiply(swQ);
+    this.updateTrail(vm, dt);
     // pump-action: the foregrip slides after the shot (with its own sound); bolt-action: the bolt handle is worked
     const since = g.time - this.lastShot;
     if (this.cur === 'shotgun') { const k = clamp((since - 0.22) / 0.34, 0, 1); vm.pump.position.z = Math.sin(k * Math.PI) * 0.1; if (this.pumpAt && g.time >= this.pumpAt) { this.pumpAt = 0; g.audio.play('pump', { vol: 0.7, jitter: false }); } }
