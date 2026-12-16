@@ -7,6 +7,9 @@ import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_
 import { ammoRoom } from './combat.js';
 import { CarBody, restPose, qFromEuler, qSlerp, lowestRel, comOffset } from './carphys.js';
 import { chunkTriangles, planChunk, stepChunk } from './shatter.js';
+import { artTex } from './art.js';
+import { installDecor } from './worlddecor.js';
+const WALL_NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }];   // outward normal of each of a building's four walls
 
 export const FH = 3.3;      // floor height
 export const HALF = 48;     // arena half-size
@@ -78,7 +81,9 @@ class Nav {
 export class World {
   constructor(scene, T, S, level, quality) {
     this.scene = scene; this.T = T; this.S = S; this.level = level; this.q = quality; this.game = null;
-    this.rng = new Rng(1337 + 91 * 3);            // one fixed city for the whole 25-level campaign (props are re-rolled per level)
+    this.rng = new Rng(1337 + 91 * 3);
+    this.drng = new Rng(9100 + 53 * level);        // cosmetic randomness only (set dressing, graffiti, blood): never touches the layout above
+    this.slots = []; this.decalGroups = {}; this.decorDensity = 1;            // one fixed city for the whole 25-level campaign (props are re-rolled per level)
     this.buildings = []; this.curB = null; this.carList = []; this.stores = []; this.spinners = []; this.dropLamps = []; this.billboards = []; this.storeOpen = false; this.ripping = []; this.debris = []; this.debrisFx = 0; this.debrisHurt = 0; this.debrisSnd = 0; this.debrisShake = 0; this.dayAmt = 0; this.navDirty = false;
     this.group = new THREE.Group(); scene.add(this.group);
     this.colliders = []; this.grid = new Map(); this.stamp = 0;
@@ -103,6 +108,12 @@ export class World {
     m.concrete = std(T.concrete); m.roof = std(T.concrete, { c: 0x777788 }); m.sidewalk = std(T.concrete, { c: 0xe0d8cc, r: 0.8 });
     m.asphalt = std(T.asphalt, { r: 0.42, m: 0.08, bump: 0.8 }); m.brick = std(T.brick, { bump: 2 }); m.plaster = std(T.plaster, { r: 0.95 });
     m.wood = std(T.wood); m.crate = std(T.crate, { bump: 1.8, r: 0.9 }); m.jersey = std(T.jersey, { r: 0.92, bump: 0.7 }); m.metal = std(T.metal, { r: 0.45, m: 0.7 }); m.rust = std(T.rust, { r: 0.7, m: 0.4 });
+    {   // hand-made art (images/art): the brown ground and weathered boards; each fills in when its picture has loaded
+      const gt = artTex('surfaces/ground.jpg', { repeat: true }), gn = artTex('surfaces/ground_n.jpg', { srgb: false, repeat: true }), pt = artTex('surfaces/plank.jpg', { repeat: true }), pn = artTex('surfaces/plank_n.jpg', { srgb: false, repeat: true });
+      m.ground = new THREE.MeshStandardMaterial({ map: gt, normalMap: gn, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.92, metalness: 0 });
+      const board = (c, r) => new THREE.MeshStandardMaterial({ map: pt, normalMap: pn, normalScale: new THREE.Vector2(0.9, 0.9), color: c, roughness: r, metalness: 0 });
+      m.plank0 = board(0xffffff, 0.8); m.plank1 = board(0xb8aea3, 0.85); m.plank2 = board(0xffe6d0, 0.75); m.frame = board(0xffb880, 0.7);   // frame = the rust-brown painted wood
+    }
     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
     m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
@@ -259,13 +270,14 @@ export class World {
       this.building(x + jx, z + jz);
     }
     this.streetLamps(); this.cars(); this.barrelsAndClutter();
+    this.decorate();   // graffiti, blood, claw marks, stains, puddles (worlddecor.js)
     this.flush(); this.makeGlow(); this.buildNav(); this.makeSpawns();
   }
 
   ground() {
     const g = new THREE.PlaneGeometry(HALF * 2 + 30, HALF * 2 + 30); g.rotateX(-Math.PI / 2);
-    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (HALF * 2 + 30) / 3, uv.getY(i) * (HALF * 2 + 30) / 3);
-    const m = new THREE.Mesh(g, this.mats.asphalt); m.receiveShadow = true; this.group.add(m);
+    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (HALF * 2 + 30) / 4, uv.getY(i) * (HALF * 2 + 30) / 4);   // one tile of the ground texture per 4 m
+    const m = new THREE.Mesh(g, this.mats.ground); m.receiveShadow = true; this.group.add(m);
     this.addCollider({ x0: -HALF - 15, x1: HALF + 15, y0: -1, y1: 0, z0: -HALF - 15, z1: HALF + 15, surf: 'concrete' });
   }
   perimeter() {
@@ -377,7 +389,7 @@ export class World {
     const B = { id: this.buildings.length, x0, x1, z0, z1, cx, cz, floors, colliders: [], meshes: [], lamps: [], barrels: [], store, alive: true, pivot: new THREE.Group() };
     B.pivot.position.set(cx, 0, cz); this.group.add(B.pivot); this.buildings.push(B); this.curB = B;
     this.box('concrete', cx, 0.06, cz, w, 0.12, d, { uv: 2 });
-    const sides = [{ ox: x0, oz: z0, dx: 1, dz: 0, len: w }, { ox: x1, oz: z0, dx: 0, dz: 1, len: d }, { ox: x1, oz: z1, dx: -1, dz: 0, len: w }, { ox: x0, oz: z1, dx: 0, dz: -1, len: d }];
+    const sides = [{ ox: x0, oz: z0, dx: 1, dz: 0, len: w }, { ox: x1, oz: z0, dx: 0, dz: 1, len: d }, { ox: x1, oz: z1, dx: -1, dz: 0, len: w }, { ox: x0, oz: z1, dx: 0, dz: -1, len: d }]; B.sides = sides;
     const doorSide0 = floors === 2 ? r.int(1, 4) : r.int(0, 4), doorSide = store ? storeSide : doorSide0; let doorPos = null;   // 2-storey buildings keep their stairs on the south wall
     for (let f = 0; f < floors; f++) for (let s = 0; s < 4; s++) {
       const sd = sides[s], holes = []; let last = 0.8;
@@ -387,10 +399,13 @@ export class World {
         const wc = r.range(last + 1.2, sd.len - 1.2); if (wc > sd.len - 1.2) break;
         if (holes.some((h) => wc + 1 > h.a - 1 && wc - 1 < h.b + 1)) continue;
         holes.push({ a: wc - 0.75, b: wc + 0.75, y0: 1.0, y1: 2.25 });
-        if (r.chance(0.55)) { const px = sd.ox + sd.dx * wc, pz = sd.oz + sd.dz * wc, y = f * FH + 1.6; const alongX = sd.dx !== 0; this.box('wood', px, y + 0.25, pz, alongX ? 1.7 : 0.05, 0.18, alongX ? 0.05 : 1.7, { collide: false, uv: 1 }); this.box('wood', px, y - 0.15, pz, alongX ? 1.7 : 0.05, 0.18, alongX ? 0.05 : 1.7, { collide: false, uv: 1 }); }
+        { const boarded = r.chance(0.55), nOut = WALL_NRM[s], wx = sd.ox + sd.dx * wc, wz = sd.oz + sd.dz * wc, wy = f * FH + 1.625;   // (the same one layout random number as before)
+          this.windowFrame(wx, wy, wz, nOut, 1.5, 1.25, boarded); if (boarded) this.barricade(wx, wy, wz, nOut, 1.5, 1.25); }
         last = wc + 1.8;
       }
+      if (f === 0 && !store) this.addSlots(B, sd, s, holes);
       this.wall(sd.ox, sd.oz, sd.dx, sd.dz, sd.len, f * FH, FH, th, holes, wallMat, 'concrete');
+      if (f === 0 && s === doorSide && doorPos && !store) this.doorDetail(doorPos.x, doorPos.z, WALL_NRM[s]);
     }
     // upper floor, stairs
     let stair = null;
@@ -399,10 +414,12 @@ export class World {
       const slab = (xa, xb, za, zb) => { if (xb - xa < 0.05 || zb - za < 0.05) return; this.box('concrete', (xa + xb) / 2, FH - 0.15, (za + zb) / 2, xb - xa, 0.3, zb - za); this.slabRects.push([xa, xb, za, zb]); };
       slab(x0, hx0, z0, z1); slab(hx1, x1, z0, z1); slab(hx0, hx1, z0, hz0); slab(hx0, hx1, hz1, z1);
       for (let i = 0; i < steps; i++) { const h = rise * (i + 1); this.box('concrete', sx + run * (i + 0.5), 0.12 + h / 2, sz, run, h, 1.2, { uv: 1 }); }
+      this.stairDetail(sx, sz, steps, run, rise);
       stair = { bx: sx - 1.3, bz: sz, tx: sx + steps * run + 0.8, tz: sz, x0: sx, x1: sx + steps * run, z: sz, bounds: { x0, x1, z0, z1 } }; this.stairs.push(stair);
       this.lamp(sx + 5, FH - 0.0 + 2.9, sz + 0.3, { color: 0xffd9a0, power: 0.9, range: 12, flicker: r.chance(0.5) ? 'unstable' : 'none' });
     }
     this.box('roof', cx, floors * FH + 0.15, cz, w + 0.6, 0.3, d + 0.6, { uv: 3 });
+    this.roofDetail(cx, cz, w, d, floors); this.facadeDetail(sides, floors, cx, cz);
     { const holes = []; const dc = r.range(2, w - 2); holes.push({ a: dc - 0.65, b: dc + 0.65, y0: 0, y1: 2.3 }); let pz = cz + r.range(-0.5, 1);
       if (doorPos && Math.abs(pz - doorPos.z) < 2.2 && (doorSide === 1 || doorSide === 3)) pz = clamp(doorPos.z + (doorPos.z > cz ? -2.6 : 2.6), z0 + 3.6, z1 - 2);   // never wall off a side door
       this.partitionZ = pz; this.wall(x0, pz, 1, 0, w, 0, FH, 0.2, holes, 'plaster', 'wood'); }
@@ -427,7 +444,7 @@ export class World {
         default: this.barrel(px, pz, r.chance(0.3), y);
       }
     }
-    this.interiors.push({ x: cx, z: cz, floors, w, d, door: doorPos, doorSide, b: B });
+    B.stair = stair; this.interiors.push({ x: cx, z: cz, floors, w, d, door: doorPos, doorSide, b: B });
     if (store) {
       const NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }], TAN = [{ x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }, { x: 0, z: -1 }], n = NRM[doorSide], t = TAN[doorSide], L = doorSide % 2 ? d : w;
       const lead = { x: doorPos.x + n.x * 0.22, z: doorPos.z + n.z * 0.22 }, pitch = clamp((L / 2 - 1.45) / 2, 0.95, 1.5), offL = 0.85 + 0.15 + (pitch + 0.3) / 2, offR = 0.85 + 0.15 + (2 * pitch + 0.3) / 2;
@@ -769,6 +786,7 @@ export class World {
   /** The building is torn apart piece by piece: its walls, floors and roof are cut into chunks (see shatter.js). The side nearest the boss breaks loose first and the
    *  roof last, each chunk is flung away from the boss, tumbles, bounces and lands as rubble; the thin foundation pad stays where it was. */
   shatterBuilding(B, fromX, fromZ) {
+    for (const m of B.decals || []) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); } B.decals = [];   // the graffiti and blood just fall away with the walls
     B.pivot.position.set(B.cx, 0, B.cz); B.pivot.updateMatrixWorld(true);   // (it was shaking a little before the tear)
     this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));   // spinning props become ordinary flying pieces
     const dx = B.cx - fromX, dz = B.cz - fromZ, l = Math.hypot(dx, dz) || 1, dir = { x: dx / l, z: dz / l };
@@ -903,3 +921,5 @@ export class World {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   }
 }
+
+installDecor(World);
