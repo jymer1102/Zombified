@@ -1,6 +1,7 @@
 // Blood, gore, bullet impacts, explosions. Uses instanced shader particles + pooled decals.
 import * as THREE from 'three';
 import { rand, pick, clamp, TAU } from './util.js';
+import { artTex } from './art.js';
 
 const VERT = `
 uniform vec3 camRight; uniform vec3 camUp; uniform float stretch;
@@ -106,13 +107,19 @@ export class Gore {
   constructor(scene, world, S, q, audio) {
     this.scene = scene; this.world = world; this.S = S; this.q = q; this.audio = audio; this.budget = 10; this.hits = []; this.fountains = []; this.pools = []; this.gibList = [];
     const dm = (tex, rough) => new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: rough, metalness: 0, color: 0xffffff });
-    this.blood = new DecalRing(scene, q.decals, S.blood.map((t) => dm(t, 0.12))); this.holes = new DecalRing(scene, 90, [dm(S.hole, 0.9)]);
-    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [dm(S.pool, 0.08)]); this.cracks = new DecalRing(scene, 28, [dm(S.crack, 1)]);
+    // blood: wet-looking splats with normal maps (5 for floors, 3 for walls that have runs painted in), pools, drips, arterial arcs. Pictures from images/art/decals.
+    const art = (name, rough, normal) => { const m = dm(artTex('decals/' + name + '.webp'), rough); if (normal) { m.normalMap = artTex('decals/' + name + '_n.jpg', { srgb: false }); m.normalScale = new THREE.Vector2(0.9, 0.9); } return m; };
+    const bloodMats = []; for (let i = 0; i < 5; i++) bloodMats.push(art('blood_' + i, 0.2, true)); for (let i = 0; i < 3; i++) bloodMats.push(art('blood_wall_' + i, 0.2, true));
+    this.blood = new DecalRing(scene, q.decals, bloodMats); this.holes = new DecalRing(scene, 90, [dm(S.hole, 0.9)]);
+    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [art('blood_pool', 0.1, true)]); this.cracks = new DecalRing(scene, 28, [art('crack_0', 1, false)]);
+    this.runsRing = new DecalRing(scene, 36, [art('blood_drip_0', 0.4, false), art('blood_drip_1', 0.4, false)]); this.arcs = new DecalRing(scene, 14, [art('blood_arc_0', 0.4, false)]); this.runs = [];
+    const dropCv = document.createElement('canvas'); dropCv.width = dropCv.height = 64; { const c = dropCv.getContext('2d'), gr = c.createRadialGradient(32, 32, 0, 32, 32, 30); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.72, 'rgba(255,255,255,0.97)'); gr.addColorStop(0.9, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }
+    const dropTex = new THREE.CanvasTexture(dropCv); dropTex.colorSpace = THREE.SRGBColorSpace;
     const P = q.particles, splash = (x, y, z, nx, ny, nz) => this.splat({ x, y, z }, { x: nx, y: ny, z: nz }, rand(0.1, 0.32));
     const mk = (o) => new Particles(scene, Object.assign({ world }, o));
-    this.drops = mk({ max: Math.floor(1800 * P), texture: S.soft, color: 0x6a0508, gravity: 11, stretch: 0.045, collide: true, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.3) splash(x, y, z, nx, ny, nz); } });
+    this.drops = mk({ max: Math.floor(1800 * P), texture: dropTex, color: 0x5a0407, gravity: 16, stretch: 0.045, collide: true, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.3) splash(x, y, z, nx, ny, nz); } });
     this.mist = mk({ max: Math.floor(500 * P), texture: S.puff, color: 0x5a0306, alpha: 0.5, grow: 4, fadePow: 1.4, drag: 2.5, gravity: -0.1, spin: 0.6 });
-    this.chunks = mk({ max: Math.floor(400 * P), texture: S.soft, color: 0x4a0205, gravity: 14, collide: true, bounce: 0.25, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.5) splash(x, y, z, nx, ny, nz); } });
+    this.chunks = mk({ max: Math.floor(400 * P), texture: dropTex, color: 0x4a0205, gravity: 14, collide: true, bounce: 0.25, onHit: (x, y, z, nx, ny, nz) => { if (Math.random() < 0.5) splash(x, y, z, nx, ny, nz); } });
     this.dust = mk({ max: Math.floor(500 * P), texture: S.puff, color: 0x8a8780, alpha: 0.5, grow: 3.5, fadePow: 1.3, drag: 3, gravity: -0.05, spin: 0.4 });
     this.smoke = mk({ max: Math.floor(400 * P), texture: S.puff, color: 0x3c3c40, alpha: 0.65, grow: 4, fadePow: 1.2, drag: 1.2, gravity: -0.8, spin: 0.3 });
     this.sparks = mk({ max: Math.floor(900 * P), texture: S.soft, color: 0xffa040, additive: true, gravity: 9, stretch: 0.03, collide: true, bounce: 0.4, fadePow: 0.7 });
@@ -122,7 +129,12 @@ export class Gore {
     this.rubble = mk({ max: Math.floor(320 * P), texture: S.soft, color: 0x5a554c, gravity: 12, stretch: 0.012, collide: true, bounce: 0.35, fadePow: 0.8 });
     this.all = [this.drops, this.mist, this.chunks, this.dust, this.smoke, this.sparks, this.splinters, this.flash, this.fire, this.rubble];
     // gib pool
-    this.gibGeo = new THREE.BoxGeometry(1, 1, 1); this.gibMat = new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.25 });
+    this.gibGeos = [0, 1, 2, 3].map((v) => {   // four lumpy, squashed chunks of meat
+      const ge = new THREE.IcosahedronGeometry(0.5, 2), p = ge.attributes.position, sq = [1 + 0.25 * (v % 2), 0.7 + 0.15 * v, 1.1 - 0.1 * (v % 3)];
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), l = Math.hypot(x, y, z) || 1, n = 0.55 + 0.45 * Math.sin(x * 9 + v * 3.1) * Math.cos(y * 8 - v) * Math.sin(z * 7 + v * 1.7) + 0.2 * Math.sin((x + y) * 17 + v); p.setXYZ(i, x / l * 0.5 * n * sq[0], y / l * 0.5 * n * sq[1], z / l * 0.5 * n * sq[2]); }
+      ge.computeVertexNormals(); return ge;
+    });
+    this.gibGeo = this.gibGeos[0]; this.gibMat = new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.25 });
     for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(this.gibGeo, this.gibMat); m.visible = false; m.castShadow = true; scene.add(m); this.gibList.push({ m, v: new THREE.Vector3(), w: new THREE.Vector3(), life: 0, bounced: 0 }); }
     this.flashLight = new THREE.PointLight(0xffa860, 0, 40, 1.5); scene.add(this.flashLight); this.flashT = 0; this.flashPow = 0;
     this.shock = null;
@@ -131,7 +143,14 @@ export class Gore {
   // ---------- decals ----------
   splat(p, n, size, force) {
     if (!force && this.budget <= 0) return; this.budget--;
-    this.blood.spawn(p, n, size * rand(0.85, 1.2), size, Math.floor(Math.random() * 6), Math.abs(n.y) > 0.85 ? rand(0, TAU) : rand(-0.3, 0.3));
+    const wall = Math.abs(n.y) < 0.5, v = wall ? 5 + Math.floor(Math.random() * 3) : Math.floor(Math.random() * 5);
+    this.blood.spawn(p, n, size * rand(0.85, 1.2), size, v, Math.abs(n.y) > 0.85 ? rand(0, TAU) : rand(-0.3, 0.3));
+    if (wall && size > 0.5 && Math.random() < 0.5) this.startRun(p, n, size);
+  }
+  startRun(p, n, size) {
+    const len = clamp(size * rand(1.2, 2.4), 0.5, 1.8), w = len * 0.25;
+    const m = this.runsRing.spawn({ x: p.x, y: p.y - size * 0.12, z: p.z }, n, w, 0.08, Math.floor(Math.random() * 2), 0);
+    this.runs = this.runs.filter((r) => r.m !== m); this.runs.push({ m, top: m.position.y, w, len, t: 0, dur: rand(7, 16) });
   }
   bulletHole(p, n, size) { this.holes.spawn(p, n, size, size, 0, rand(0, TAU)); }
   scorch(p, n, size) { this.scorches.spawn(p, n, size, size, 0, rand(0, TAU)); }
@@ -155,7 +174,7 @@ export class Gore {
     this.mist.burst(p.x, p.y, p.z, d, 2 + c / 10 | 0, 0.3, 1.6, 40, 0.2, 0.4, 0.4, 0.9);
     if (zone === 'head' || killed) this.chunks.burst(p.x, p.y, p.z, d, 4 + c / 8 | 0, 2, 7, 38, 0.05, 0.1, 0.8, 1.6);
     const r = this.world.rayAll(p.x, p.y, p.z, dir.x, dir.y, dir.z, 6, this.hits);
-    if (r.length) { const h = r[0]; this.splat({ x: p.x + dir.x * h.t, y: p.y + dir.y * h.t, z: p.z + dir.z * h.t }, { x: h.nx, y: h.ny, z: h.nz }, rand(0.4, 0.95) * (0.7 + 0.6 * k), true); }
+    if (r.length) { const h = r[0]; this.splat({ x: p.x + dir.x * h.t, y: p.y + dir.y * h.t, z: p.z + dir.z * h.t }, { x: h.nx, y: h.ny, z: h.nz }, rand(0.4, 0.95) * (0.7 + 0.6 * k), true); if ((zone === 'head' || killed) && Math.abs(h.ny) < 0.6 && Math.random() < 0.5) { const s = rand(1.1, 2); this.arcs.spawn({ x: p.x + dir.x * h.t, y: p.y + dir.y * h.t, z: p.z + dir.z * h.t }, { x: h.nx, y: h.ny, z: h.nz }, s, s, 0, rand(-0.9, 0.9)); } }
     if (Math.random() < 0.7 && p.y > 0.05) this.splat({ x: p.x, y: 0, z: p.z }, { x: 0, y: 1, z: 0 }, rand(0.25, 0.7), true);
     if (this.audio) this.audio.play('flesh', { vol: 0.7, pos: p, minGap: 0.02 });
   }
@@ -164,7 +183,7 @@ export class Gore {
     for (let i = 0; i < count; i++) {
       const g = this.gibList.find((x) => x.life <= 0); if (!g) break;
       const s = rand(0.07, 0.2) * scale; g.m.scale.set(s, s * rand(0.6, 1.4), s * rand(0.8, 1.8)); g.m.position.set(c.x + rand(-0.25, 0.25), c.y + rand(-0.2, 0.3), c.z + rand(-0.25, 0.25)); g.m.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU));
-      const k = rand(0.4, 1.1); g.v.set(force.x * k + rand(-3, 3), force.y * k + rand(1, 5), force.z * k + rand(-3, 3)); g.w.set(rand(-8, 8), rand(-8, 8), rand(-8, 8)); g.life = rand(12, 20); g.bounced = 0; g.m.visible = true;
+      const k = rand(0.4, 1.1); g.v.set(force.x * k + rand(-3, 3), force.y * k + rand(1, 5), force.z * k + rand(-3, 3)); g.w.set(rand(-8, 8), rand(-8, 8), rand(-8, 8)); g.life = rand(12, 20); g.bounced = 0; g.dripT = 0; g.m.geometry = this.gibGeos[(Math.random() * 4) | 0]; g.m.visible = true;
     }
     this.drops.burst(c.x, c.y, c.z, UP, 60 * this.q.particles | 0, 2, 9, 80, 0.02, 0.07, 0.7, 1.6);
     this.mist.burst(c.x, c.y, c.z, UP, 12, 0.5, 3, 70, 0.4, 0.9, 0.5, 1.1);
@@ -214,8 +233,8 @@ export class Gore {
 
   reset(world) {
     this.world = world; for (const p of this.all) { p.world = world; p.life.fill(0); }
-    for (const r of [this.blood, this.holes, this.scorches, this.poolRing, this.cracks]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
-    this.pools.length = 0; this.fountains.length = 0; this.gibList.forEach((g) => { g.life = 0; g.m.visible = false; }); this.flashLight.intensity = 0; this.flashT = 0;
+    for (const r of [this.blood, this.holes, this.scorches, this.poolRing, this.cracks, this.runsRing, this.arcs]) { r.items.forEach((m) => { m.visible = false; }); r.next = 0; }
+    this.pools.length = 0; this.runs.length = 0; this.fountains.length = 0; this.gibList.forEach((g) => { g.life = 0; g.m.visible = false; }); this.flashLight.intensity = 0; this.flashT = 0;
   }
 
   update(dt, cam) {
@@ -232,6 +251,12 @@ export class Gore {
       if (g.life <= 0) continue; g.life -= dt; g.v.y -= 14 * dt; const m = g.m; m.position.addScaledVector(g.v, dt); m.rotation.x += g.w.x * dt; m.rotation.y += g.w.y * dt; m.rotation.z += g.w.z * dt;
       if (m.position.y < 0.06) { m.position.y = 0.06; if (Math.abs(g.v.y) > 1.5) { if (g.bounced < 2) this.splat({ x: m.position.x, y: 0, z: m.position.z }, { x: 0, y: 1, z: 0 }, rand(0.25, 0.55), true); g.bounced++; } g.v.y *= -0.3; g.v.x *= 0.6; g.v.z *= 0.6; g.w.multiplyScalar(0.6); }
       if (g.life <= 0) m.visible = false;
+      g.dripT -= dt; if (g.dripT <= 0 && m.visible && g.v.lengthSq() > 9) { g.dripT = 0.05; this.drops.emit(m.position.x, m.position.y, m.position.z, rand(-0.5, 0.5), rand(-1, 0), rand(-0.5, 0.5), rand(0.025, 0.05), rand(0.6, 1.1)); }   // a flying chunk trails drops of blood
+    }
+    // rivulets creeping down walls from a fresh splatter: the top stays put, the run slowly lengthens
+    for (let i = this.runs.length - 1; i >= 0; i--) {
+      const r = this.runs[i]; r.t += dt; const k = clamp(r.t / r.dur, 0, 1), e = 1 - (1 - k) * (1 - k) * (1 - k), h = 0.08 + (r.len - 0.08) * e;
+      r.m.scale.set(r.w, h, 1); r.m.position.y = r.top - h / 2; if (r.t >= r.dur) this.runs.splice(i, 1);
     }
   }
 }
