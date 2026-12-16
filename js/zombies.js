@@ -410,7 +410,11 @@ export class Zombie {
   updateChase(dt) {
     if (this.tier === 'titan') return this.updateTitan(dt);
     const g = this.g, P = g.player; if (this.sensed) this.lost = 0; else this.lost += dt;
-    const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z);
+    // Once a zombie is on your trail it STAYS on it: through doors, up and down the stairs, round corners. It follows your scent / the noise you make for
+    // about 14 seconds after it last saw or heard you. Only a player who goes quiet (crouched, flashlight off) can shake it off.
+    const stealthy = P.stance > 0 && !P.lampOn, tracking = !this.sensed && !stealthy && this.lost < 14 && Math.hypot(P.x - this.p.x, P.z - this.p.z) < 45;
+    if (tracking) this.lk = { x: P.x, z: P.z };
+    const tx = this.sensed || tracking ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed || tracking ? P.z : (this.lk ? this.lk.z : P.z);
     this.chaseTo(tx, tz, this.speed, dt, true);
     const d = Math.hypot(P.x - this.p.x, P.z - this.p.z);
     if (this.kind === 'bloater') {   // the BOMBER: it does not attack, it blows itself up within 3 feet of you
@@ -419,7 +423,7 @@ export class Zombie {
     } else if (d <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 1.6 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
     if (this.abCd <= 0 && this.ability(d)) return;
     this.carChk -= dt; if (this.carChk <= 0 && this.floor === 0) { this.carChk = 0.2; this.tryClimb(); }
-    if (this.lost > 6) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
+    if (this.lost > (stealthy ? 6 : 16)) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
   }
   updateAttack(dt) {
     if (this.kind === 'bloater') { this.state = 'chase'; this.winding = false; return; }   // a bomber never attacks: it goes off
@@ -557,6 +561,7 @@ export class Zombie {
   bossSwing() {
     const t = this.smashT, w = this.smashWind || 0.8, k = clamp(t / w, 0, 1), up = k * k * (3 - 2 * k), s = clamp((t - w) / 0.2, 0, 1), strike = s * s * (3 - 2 * s), rec = clamp((t - w - 0.25) / 0.4, 0, 1), back = rec * rec * (3 - 2 * rec);
     let a = up; if (t >= w) a = 1 - 1.35 * strike; if (t >= w + 0.25) a = lerp(-0.35, 0, back);      // 1 = weapon cocked right back, -0.35 = driven through
+    if (this.look === 'gravedigger' && a < 0) a *= 2;      // the spade is driven right down into the ground
     if (this.look === 'reaper') {   // a wide horizontal sweep: the whole body twists
       this.torso.rotation.y = a > 0 ? 0.9 * a : 2.0 * a; this.torso.rotation.x = 0.2; this.arm[1].rotation.x = -1.5; this.arm[0].rotation.x = -1.3; this.fore[1].rotation.x = -0.35;
     } else if (this.look === 'warden') {   // a one-armed overhead blow with the baton
