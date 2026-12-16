@@ -229,11 +229,24 @@ BUILD.gravedigger = (z) => {
   objs.push(add(tor(0.23, 0.02, 16), std(0x9a8456, 0.95), z.torso, 0, 0.36, 0, 0.5, 0, 0.7));
   // a lantern on the belt
   objs.push(add(cyl(0.04, 0.04, 0.1, 8), basic(0xffb040), z.torso, -0.2, -0.06, 0.1)); objs.push(add(tor(0.04, 0.006, 8), steel, z.torso, -0.2, 0.0, 0.1, 0, 0, 0)); objs.push(add(cyl(0.045, 0.045, 0.012, 8), std(0x222222, 0.6, 0.6), z.torso, -0.2, -0.115, 0.1));
-  // THE SHOVEL: a long wooden handle and a worn steel spade caked with grave dirt
-  const sv = new THREE.Group(); z.fore[1].add(sv); objs.push(sv);
-  add(cyl(0.022, 0.022, 1.25, 8), wood, sv, 0, -0.36, 0.35, Math.PI / 2, 0, 0); add(box(0.15, 0.028, 0.05), wood, sv, 0, -0.36, 0.98);   // handle + D-grip
-  add(box(0.2, 0.012, 0.3), steel, sv, 0, -0.36, 1.12); add(cyl(0.03, 0.1, 0.06, 3), steel, sv, 0, -0.36, 1.31, Math.PI / 2, Math.PI, 0);
-  add(sph(0.05, 1.4, 0.5, 1), dirt, sv, 0.02, -0.37, 1.18); add(sph(0.035, 1, 0.5, 1), dirt, sv, -0.05, -0.37, 1.25);
+  // THE SHOVEL: a proper grave-digger's spade. Built along +z with the middle of the shaft at the origin, so the hand holds it halfway up the shaft; the group is
+  // then tilted so the blade end leads forward and the long back end swings clear of his arm. Ash shaft, D-grip, steel ferrule, a dished blade with a turned
+  // step for the boot, rust and clumps of grave dirt.
+  const sv = new THREE.Group(); sv.position.set(0, -0.37, 0); sv.rotation.x = 1.08; z.fore[1].add(sv); objs.push(sv);
+  const ash = std(0x8a6a42, 0.8), steelW = std(0x5f5c57, 0.45, 0.85), rust = std(0x6a3a1c, 0.95, 0.3), edgeM = std(0xb9bcc0, 0.25, 1);
+  add(cyl(0.0185, 0.0215, 1.02, 10), ash, sv, 0, 0, 0.01, Math.PI / 2, 0, 0);                                    // shaft (thicker at the blade end)
+  add(box(0.155, 0.03, 0.032), ash, sv, 0, 0, -0.56); for (const sx of [-1, 1]) add(box(0.026, 0.03, 0.085), ash, sv, 0.066 * sx, 0, -0.518);   // the D-grip
+  add(cyl(0.0225, 0.03, 0.14, 10), steelW, sv, 0, 0, 0.575, Math.PI / 2, 0, 0); for (const sx of [-1, 1]) add(sph(0.007), edgeM, sv, 0.026 * sx, 0, 0.56);   // ferrule + rivets
+  const spade = geo('spade', () => {
+    const sh = new THREE.Shape(); sh.moveTo(-0.1, 0); sh.lineTo(0.1, 0); sh.lineTo(0.094, 0.12); sh.quadraticCurveTo(0.088, 0.27, 0, 0.35); sh.quadraticCurveTo(-0.088, 0.27, -0.094, 0.12); sh.lineTo(-0.1, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.008, bevelEnabled: false }); g.translate(0, 0, -0.004); g.rotateX(Math.PI / 2); g.translate(0, 0, 0.62); return g;   // shape y -> +z, thickness -> y
+  });
+  add(spade, steelW, sv, 0, 0, 0);
+  add(box(0.2, 0.013, 0.03), steelW, sv, 0, 0.006, 0.634);                  // the turned-over step you put your boot on
+  add(box(0.03, 0.01, 0.2), steelW, sv, 0, 0.006, 0.74);                     // the centre rib
+  add(box(0.012, 0.004, 0.085), edgeM, sv, 0, 0.0, 0.962);                   // worn, sharp tip
+  for (const [px, pz, w, l] of [[-0.05, 0.7, 0.06, 0.09], [0.06, 0.82, 0.05, 0.07], [-0.02, 0.9, 0.05, 0.05]]) add(box(w, 0.003, l), rust, sv, px, -0.005, pz);   // rust patches
+  add(sph(0.05, 1.5, 0.4, 1.1), dirt, sv, 0.025, 0.012, 0.74); add(sph(0.035, 1.2, 0.35, 1), dirt, sv, -0.05, 0.012, 0.86); add(sph(0.022, 1, 0.5, 1), dirt, sv, 0.04, 0.0, 0.93);   // grave dirt caked on
   return objs;
 };
 APPLY.gravedigger = (z) => {
