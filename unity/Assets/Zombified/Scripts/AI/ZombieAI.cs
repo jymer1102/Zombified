@@ -187,14 +187,19 @@ public class ZombieAI : MonoBehaviour
     void Chase(float dt)
     {
         if (sensedNow) lostTimer = 0f; else lostTimer += dt;
-        Vector3 target = sensedNow ? playerTarget.position : lastKnownPos;
+        // Once a zombie is on your trail it stays on it - through doors and up and down stairs - for ~14 s after it last saw or heard you.
+        // Only a player who goes quiet (crouched, headlamp off) can shake it off.
+        bool stealthy = playerMovement != null && playerMovement.IsCrouching && (lamp == null || !lamp.IsHeadlampActive());
+        bool tracking = !sensedNow && !stealthy && lostTimer < 14f && Vector3.Distance(transform.position, playerTarget.position) < 45f;
+        if (tracking) lastKnownPos = playerTarget.position;
+        Vector3 target = (sensedNow || tracking) ? playerTarget.position : lastKnownPos;
 
         repathTimer -= dt;
         if (repathTimer <= 0f) { repathTimer = 0.18f; Go(target, chaseSpeed); }
 
         float d = Vector3.Distance(transform.position, playerTarget.position);
         if (d <= attackRadius && sensedNow) { currentState = AIState.Attack; winding = false; return; }
-        if (lostTimer > 6f) { investigatePos = lastKnownPos; investigateTimer = 0f; currentState = AIState.Investigate; Go(investigatePos, chaseSpeed * 0.7f); }
+        if (lostTimer > (stealthy ? 6f : 16f)) { investigatePos = lastKnownPos; investigateTimer = 0f; currentState = AIState.Investigate; Go(investigatePos, chaseSpeed * 0.7f); }
     }
 
     void Attack(float dt)
