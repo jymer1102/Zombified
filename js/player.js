@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, rand, smooth, DEG, TAU } from './util.js';
 import { FH } from './world.js';
 import { WEAPONS, randomCone, ammoRoom } from './combat.js';
-import { WEAPON_ORDER, UNLOCK, STORE_OPEN, AMMO_LABEL, GUN_LABEL } from './config.js';
+import { SY } from './sewer.js';
+import { WEAPON_ORDER, UNLOCK, STORE_OPEN, AMMO_LABEL, GUN_LABEL, ARMOR_MAX } from './config.js';
 import { Binds, isReserved } from './keys.js';
 import { makeGlove } from './glove.js';
 
@@ -38,7 +39,7 @@ export class Player {
   constructor(game) {
     this.g = game; const cam = game.camera;
     this.x = 0; this.y = 0; this.z = -44; this.vy = 0; this.yaw = 0; this.pitch = 0; this.eyeY = 1.62; this.eye = 1.62; this.floor = 0; this.stairs = null; this.grounded = true;
-    this.binds = new Binds(game.save.keys); this.jumpQ = 0; this.standReq = false; this.ctrlConsumed = false; this.lampI = 300; this.lampDist = 20; this.lampT = 0; this.lampE = [3.2, 1.9];
+    this.binds = new Binds(game.save.keys); this.jumpQ = 0; this.standReq = false; this.ctrlConsumed = false; this.lampI = 20; this.lampDist = 20; this.lampNear = 20; this.lampT = 0; this.lampE = [3.2, 1.9];
     this.stance = 0; this.sprinting = false; this.moving = false; this.sliding = 0; this.slideV = new THREE.Vector2(); this.vel = new THREE.Vector2(); this.stamina = 100; this.locked = false; this.ctrlT = 0; this.ctrlHeld = false;
     this.lampOn = true; this.light = 0.3; this.lightT = 0; this.sens = 2; this.keys = {}; this.recoilDebt = 0; this.lastShot = -9; this.bloom = 0; this.stepDist = 0; this.bobT = 0;
     this.owned = { knife: true }; this.ammo = {}; this.grenades = 2; this.cur = 'knife'; this.prev = 'pistol'; this.staminaCd = 0; this.scoped = false; this.scopeAmt = 0; this.revealT = 0; this.revealR = 0; this.spin = 0;
@@ -55,7 +56,7 @@ export class Player {
     this.vmLight = new THREE.PointLight(0xffb060, 0, 3, 1.5); this.vmScene.add(this.vmLight); this.vmLightT = 0;
     this.vm = {}; this.buildViewmodels();
     // flashlight
-    this.lamp = new THREE.SpotLight(0xfff2da, 700, 38, 0.5, 0.55, 2); this.lamp.castShadow = game.quality.shadows; this.lamp.shadow.mapSize.set(512, 512); this.lamp.shadow.bias = -0.0004;
+    this.lamp = new THREE.SpotLight(0xfff2da, 40, 38, 0.5, 0.55, 1); this.lamp.castShadow = game.quality.shadows; this.lamp.shadow.mapSize.set(512, 512); this.lamp.shadow.bias = -0.0005; this.lamp.shadow.normalBias = 0.02; this.lamp.shadow.camera.near = 0.1;
     this.lampTarget = new THREE.Object3D(); game.scene.add(this.lamp, this.lampTarget); this.lamp.target = this.lampTarget;
     this.muzzleLight = new THREE.PointLight(0xffb060, 0, 14, 1.8); game.scene.add(this.muzzleLight);
     // shell casings: they bounce, roll and stay on the ground (the pool is bigger on better quality settings)
@@ -229,8 +230,8 @@ export class Player {
   unlock(name) { if (this.owned[name]) return; this.owned[name] = true; if (START_AMMO[name]) this.ammo[name] = { ...START_AMMO[name] }; this.equip(name); }
   /** weapons come with the wave: knife 1, pistol 2, pump shotgun 5, assault rifle 10 (the rest is bought in the store). Returns the ones that were just handed out. */
   grantForLevel(level) { const got = []; for (const w of WEAPON_ORDER) if (level >= UNLOCK[w] && !this.owned[w]) { this.unlock(w); got.push(w); } if (got.length) this.cur = got[got.length - 1]; return got; }
-  snapshot() { return { owned: { ...this.owned }, ammo: JSON.parse(JSON.stringify(this.ammo)), grenades: this.grenades }; }
-  restore(sn) { if (!sn) return; this.owned = { knife: true, ...sn.owned }; this.ammo = JSON.parse(JSON.stringify(sn.ammo || {})); for (const w of WEAPON_ORDER) if (this.owned[w] && START_AMMO[w] && !this.ammo[w]) this.ammo[w] = { ...START_AMMO[w] }; this.grenades = clamp(sn.grenades ?? 2, 0, GRENADE_MAX); const best = WEAPON_ORDER.filter((k) => this.owned[k]).pop(); this.cur = best || 'knife'; }
+  snapshot() { return { owned: { ...this.owned }, ammo: JSON.parse(JSON.stringify(this.ammo)), grenades: this.grenades, armor: Math.round(this.g.armor || 0) }; }
+  restore(sn) { if (!sn) return; this.owned = { knife: true, ...sn.owned }; this.ammo = JSON.parse(JSON.stringify(sn.ammo || {})); for (const w of WEAPON_ORDER) if (this.owned[w] && START_AMMO[w] && !this.ammo[w]) this.ammo[w] = { ...START_AMMO[w] }; this.grenades = clamp(sn.grenades ?? 2, 0, GRENADE_MAX); this.g.armor = clamp(sn.armor || 0, 0, ARMOR_MAX); const best = WEAPON_ORDER.filter((k) => this.owned[k]).pop(); this.cur = best || 'knife'; }
   reload() {
     if (this.cur === 'knife' || this.reloading > 0) return; const W = WEAPONS[this.cur], a = this.ammo[this.cur]; if (a.clip >= W.clip || a.res <= 0) return;
     const need = Math.min(W.clip - a.clip, a.res), t = this.cur === 'shotgun' ? 0.6 + need * 0.5 : W.reload;   // the shotgun loads shell by shell
@@ -313,6 +314,14 @@ export class Player {
     const test = (x, y, z, range, obj) => { const vx = x - cam.position.x, vy = y - cam.position.y, vz = z - cam.position.z, l = Math.hypot(vx, vy, vz); if (l > range || l < 0.01) return; const dot = (vx * d.x + vy * d.y + vz * d.z) / l; if (dot > bs) { bs = dot; best = obj; } };
     for (const k of w.pickups) if (k.alive) test(k.x, k.mesh.position.y, k.z, 3, { kind: 'pickup', k });
     for (const s of w.signs) if (!s.dead) test(s.ix, s.iy, s.iz, 4.5, { kind: 'shop', s });
+    if (w.survivor && w.survivor.dlg && !w.survivor.dlg.done) return { kind: 'skip' };
+    if (this.ladder || this.frozenT > 0 || this.netT > 0) return null;
+    if (!best) {   // manholes and the survivor are "stand next to it and look its way" targets (a hole in the floor is far below the crosshair)
+      const hx = d.x, hz = d.z, hl = Math.hypot(hx, hz) || 1, face = (x, z) => { const vx = x - this.x, vz = z - this.z, l = Math.hypot(vx, vz) || 1; return (vx * hx + vz * hz) / (l * hl); };
+      const nm = w.manholeNear(this.x, this.z, this.y);
+      if (nm && face(nm.m.x, nm.m.z) > (nm.under ? -0.2 : 0.25) && !nm.m.anim && (nm.under || this.y < 1.5)) best = { kind: 'manhole', m: nm.m, under: nm.under };
+      const sv = w.survivorInteractable(this); if (sv && face(sv.x, sv.z) > 0.55) best = { kind: 'survivor' };
+    }
     return best;
   }
   /** why this item can not be taken / bought right now (or '' if it can) */
@@ -333,19 +342,35 @@ export class Player {
   }
   promptFor(it) {
     if (!it) return ''; const key = `[${this.binds.label('interact')}]  `;
+    if (it.kind === 'skip') return key + 'SKIP';
+    if (it.kind === 'survivor') return key + 'TALK TO THE SURVIVOR';
+    if (it.kind === 'manhole') return it.m.open ? key + (it.under ? 'CLIMB UP THE LADDER' : 'CLIMB DOWN THE LADDER') : key + (it.under ? 'PUSH THE MANHOLE COVER OPEN' : 'SLIDE THE MANHOLE COVER OPEN');
     if (it.kind === 'pickup') { const t = it.k.type, why = this.cannotTake(t); return why ? `${AMMO_LABEL[t]} - ${why}` : key + `PICK UP ${AMMO_LABEL[t]} (+${this.fits(t, it.k.amount)})`; }
     const s = it.s, st = this.shopState(s), W = GUN_LABEL[s.item];
     if (st === 'closed') return 'STORE OPENS AT WAVE ' + STORE_OPEN;
+    if (s.extra && st === 'full') return `${W} - ${this.cannotBuyExtra(s.item)}`;
     if (st === 'buy') return key + `BUY ${W}  $${s.price.toLocaleString('en-US')}`;
     if (st === 'full') return `${W} - AMMO FULL`;
     return key + `REFILL ${AMMO_LABEL[s.item]} (+${this.fits(s.item, s.ammoAmount)})  $${this.priceFor(s).toLocaleString('en-US')}`;
   }
   /** closed (before level 15) | buy (you do not have the weapon) | refill | full (nothing to buy) */
-  shopState(s) { if (!this.g.world.storeOpen) return 'closed'; if (!this.owned[s.item]) return 'buy'; return this.fits(s.item, s.ammoAmount) > 0 ? 'refill' : 'full'; }
+  /** why the vest / the health refill can not be bought right now ('' = it can) */
+  cannotBuyExtra(item) { return item === 'armor' ? ((this.g.armor || 0) >= ARMOR_MAX - 0.5 ? 'ARMOR FULL' : '') : this.g.health >= 99.5 ? 'HEALTH FULL' : ''; }
+  shopState(s) { if (!this.g.world.storeOpen) return 'closed'; if (s.extra) return this.cannotBuyExtra(s.item) ? 'full' : 'buy'; if (!this.owned[s.item]) return 'buy'; return this.fits(s.item, s.ammoAmount) > 0 ? 'refill' : 'full'; }
   /** you only pay for what you actually receive (e.g. 1 sniper round when there is room for just one) */
   priceFor(s) { const n = this.fits(s.item, s.ammoAmount); return Math.max(10, Math.round((s.ammoPrice * n) / s.ammoAmount / 10) * 10); }
   doInteract() {
-    const it = this.interact; if (!it) return; const g = this.g;
+    const it = this.interact; if (!it) return; const g = this.g, w = g.world;
+    if (it.kind === 'skip') { w.skipDialogue(); return; }
+    if (it.kind === 'survivor') { w.startDialogue(); return; }
+    if (it.kind === 'manhole') {
+      const m = it.m; if (m.anim) return;
+      if (!m.open) {   // a heavy cast-iron cover: it takes three tries, and the whole time you are busy shoving it
+        w.openManhole(m, false, it.under); this.frozenT = m.anim.dur + 0.15; this.faceTarget = it.under ? { x: m.x, z: m.z - 0.2, y: -1.0 } : { x: m.x + 0.6, z: m.z, y: 0 }; m.onOpen = () => { this.faceTarget = null; };
+        g.hud.popup(it.under ? 'PUSHING...' : 'IT IS HEAVY...', '#c9b890');
+      } else this.startLadder(m, it.under ? 'up' : 'down');
+      return;
+    }
     if (it.kind === 'pickup') {
       const k = it.k; if (!k.alive) return; if (this.cannotTake(k.type)) { g.hud.popup(this.cannotTake(k.type), '#ffb040'); return; }   // full: the item stays where it is
       this.give(k.type, k.amount); k.alive = false; k.mesh.visible = false; if (k.glow) { k.glow.on = false; k.glow.taken = false; }
@@ -353,7 +378,12 @@ export class Player {
     }
     const s = it.s, st = this.shopState(s);
     if (st === 'closed') { g.hud.popup('THE STORE OPENS AT WAVE ' + STORE_OPEN, '#ff5030'); return; }
-    if (st === 'full') { g.hud.popup('AMMO FULL - NOT CHARGED', '#ffb040'); return; }   // nothing is taken from your money
+    if (st === 'full') { g.hud.popup(s.extra ? this.cannotBuyExtra(s.item) + ' - NOT CHARGED' : 'AMMO FULL - NOT CHARGED', '#ffb040'); return; }
+    if (s.extra) {
+      if (g.score < s.price) { g.hud.popup('NOT ENOUGH MONEY ($' + s.price.toLocaleString('en-US') + ')', '#ff5030'); return; }
+      g.addScore(-s.price); if (s.item === 'armor') { g.armor = ARMOR_MAX; g.hud.popup('BODY ARMOR ON: +' + ARMOR_MAX + ' PROTECTION', '#9ad0ff'); g.hud.armor(g.armor); } else { g.health = 100; g.hud.health(100, 100); g.hud.popup('HEALTH REFILLED', '#6dff8a'); }
+      g.audio.play('buy', { vol: 0.7, jitter: false }); g.world.refreshStores(g.level, this.owned); return;
+    }   // nothing is taken from your money
     if (st === 'buy') {
       if (g.score < s.price) { g.hud.popup('NOT ENOUGH MONEY ($' + s.price.toLocaleString('en-US') + ')', '#ff5030'); return; }
       g.addScore(-s.price); this.unlock(s.item); g.audio.play('buy', { vol: 0.7, jitter: false }); g.hud.popup('BOUGHT: ' + GUN_LABEL[s.item], '#ffd24a'); g.world.refreshStores(g.level, this.owned); return;
@@ -366,6 +396,15 @@ export class Player {
   update(dt) {
     const g = this.g, w = g.world, K = this.keys; const active = !g.paused && !g.over && this.locked;
     if (this.revealT > 0) this.revealT -= dt;
+    if (this.ladder) { this.ladderUpdate(dt); this.updateWeapons(dt, false); this.updateCamera(dt); this.updateInteract(dt); this.updateLight(dt); this.updateShells(dt); return; }
+    if (this.frozenT > 0) { this.frozenT -= dt; if (this.frozenT <= 0) this.faceTarget = null; }
+    if (this.netT > 0) { this.netT -= dt; if (this.netT <= 0) g.hud.popup('FREE', '#cfd8c0'); }
+    if (this.poisonT > 0) {   // the Reaper's death cloud: 10 damage every second while it lasts
+      this.poisonT -= dt; this.poisonTick -= dt;
+      if (this.poisonTick <= 0 && !g.over) { this.poisonTick = 1; g.hurtPlayer(this.poisonDps || 10, this.x, this.z, false, true); g.audio.play('cough', { vol: 0.7, jitter: true, pos: null }); }
+    }
+    g.hud.status(this.netT > 0, this.poisonT > 0);
+    if (this.faceTarget && active) { const f = this.faceTarget, dx = f.x - this.x, dz = f.z - this.z, want = Math.atan2(-dx, -dz); let dy = want - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-5 * dt)); this.pitch += (clamp(Math.atan2(f.y - this.eyeY, Math.hypot(dx, dz) + 0.01), -1.3, 1.3) - this.pitch) * (1 - Math.exp(-4 * dt)); }
     for (const k in this.vm) { const v = this.vm[k]; if (v.flash && v.flash.visible) { v.flashT -= dt; if (v.flashFrames-- <= 0 && v.flashT <= 0) v.flash.visible = false; } }   // a flash stays for at least 3 frames
     K.aim = active && this.held('aim'); this.jumpQ = Math.max(0, this.jumpQ - dt);
     // stance: tap crouch = crouch and stay, keep holding (0.3 s) = prone and stay, press again = stand up (waits until there is headroom)
@@ -373,7 +412,7 @@ export class Player {
     if (this.standReq && this.stance > 0) { if (w.ceilingAt(this.x, this.z, 0.3, this.y + 1.0) > this.y + HEIGHT[0] + 0.02) { this.stance = 0; this.standReq = false; } } else this.standReq = false;
     this.sliding = Math.max(0, this.sliding - dt);
     // movement
-    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0), iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0); if (!active) { ix = iz = 0; }
+    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0), iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0); if (!active || this.frozenT > 0 || this.netT > 0) { ix = iz = 0; }   // (frozen: busy with the cover / the dying survivor; netted: the Warden's net)
     const il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; }
     const wantSprint = this.held('sprint') && iz > 0.1 && this.stance === 0 && !K.aim; if (this.sprintLock && this.stamina > 12) this.sprintLock = false;
     this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0 && active; if (this.sprinting) { this.stamina -= 22 * dt; if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false; this.staminaCd = STAMINA_COOLDOWN; } } else if (this.staminaCd > 0) this.staminaCd -= dt; else this.stamina = Math.min(100, this.stamina + 16 * dt);
@@ -385,17 +424,20 @@ export class Player {
     const h = HEIGHT[this.sliding > 0 ? 1 : this.stance], pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, h); this.x = pos.x; this.z = pos.z; this.x = clamp(this.x, -47, 47); this.z = clamp(this.z, -47, 47);
     // vertical
     const ground = w.groundAt(this.x, this.z, 0.3, this.y);
-    if (this.y <= ground + 0.02 && this.vy <= 0) { if (!this.grounded && this.vy < -9) { const imp = clamp((-this.vy - 9) / 11, 0, 1); g.shake(0.25, 0.05 + imp * 0.1); if (imp > 0.4) g.hurtPlayer(Math.round(imp * 25), this.x, this.z, true); } this.y = ground; this.vy = 0; this.grounded = true; if (this.jumpQ > 0 && active && this.stance === 0 && this.sliding <= 0) { this.vy = 6.9; this.grounded = false; this.jumpQ = 0; } }
+    if (this.y <= ground + 0.02 && this.vy <= 0) { if (!this.grounded && this.vy < -9) { const imp = clamp((-this.vy - 9) / 11, 0, 1); g.shake(0.25, 0.05 + imp * 0.1); if (imp > 0.4) g.hurtPlayer(Math.round(imp * 25), this.x, this.z, true); } this.y = ground; this.vy = 0; this.grounded = true; if (this.jumpQ > 0 && active && this.frozenT <= 0 && this.netT <= 0 && this.stance === 0 && this.sliding <= 0) { this.vy = 6.9; this.grounded = false; this.jumpQ = 0; } }
     else { this.grounded = false; this.vy -= 22 * dt; this.y += this.vy * dt; const ce = w.ceilingAt(this.x, this.z, 0.3, this.y + 1.5); if (this.y + HEIGHT[0] > ce && this.vy > 0) { this.vy = 0; this.y = ce - HEIGHT[0] - 0.01; } if (this.y < ground) { this.y = ground; } }
-    this.floor = this.y > FH - 1 && w.buildingAt(this.x, this.z, 0.6) ? 1 : 0;   // an upper floor only counts inside a building (so the roof of the hull in the plaza is still the street level) this.stairs = this.floor ? w.stairsAt(this.x, this.z) : null; if (this.floor && !this.stairs) this.stairs = this.lastStairs || null; else if (this.stairs) this.lastStairs = this.stairs;
+    // an upper floor only counts inside a building (so the roof of the hull in the plaza is still the street level)
+    const inB = this.y > FH - 1 ? w.buildingAt(this.x, this.z, 0.6) : null; this.floor = inB ? 1 : this.y < -2 ? -1 : 0;
+    // the stairs of the building you are standing in: zombies on the ground floor use them to come and get you (this line used to sit inside the comment above, so it never ran)
+    this.stairs = inB ? (inB.stair || w.stairsAt(this.x, this.z) || null) : null; if (this.stairs) this.lastStairs = this.stairs;
     this.eye = damp(this.eye, g.over ? 0.3 : this.sliding > 0 ? 0.9 : EYE[this.stance], g.over ? 3 : 12, dt); this.eyeY = this.y + this.eye;
     // footsteps
     if (this.grounded && this.moving) { this.stepDist += this.vel.length() * dt; const iv = this.stance ? 1.3 : this.sprinting ? 2.8 : 1.9; if (this.stepDist > iv) { this.stepDist = 0; const inside = g.world.buildingAt(this.x, this.z, -0.1) || this.floor > 0; this.foot = !this.foot; g.audio.play(inside ? 'stepIn' : 'stepOut', { vol: (this.stance ? 0.2 : this.sprinting ? 0.55 : 0.38) * (this.foot ? 1 : 0.88), rate: (this.foot ? 1 : 0.94) * (this.sprinting ? 1.06 : 1), jitter: true }); } }
     // recoil recovery
     if (g.time - this.lastShot > 0.12 && this.recoilDebt > 0.0005) { const s = Math.min(this.recoilDebt, this.recoilDebt * 6 * dt + 0.0004); this.pitch -= s * 0.5; this.recoilDebt -= s; }
     this.bloom = Math.max(0, this.bloom - (WEAPONS[this.cur].bloomRec || 5) * dt);
-    this.updateWeapons(dt, active); this.updateCamera(dt); this.updateInteract(dt); this.updateLight(dt);
-    this.updateShells(dt);
+    this.updateWeapons(dt, active && this.frozenT <= 0); this.updateCamera(dt); this.updateInteract(dt); this.updateLight(dt);
+    this.updateShells(dt); g.setUnderground(this.y < -2);
     if (this.muzzleLightT > 0) { this.muzzleLightT -= Math.min(dt, 0.02); if (this.muzzleLightT <= 0) this.muzzleLight.intensity = 0; }
     if (this.vmLightT > 0) { this.vmLightT -= Math.min(dt, 0.02); if (this.vmLightT <= 0) this.vmLight.intensity = 0; }
   }
@@ -475,21 +517,59 @@ export class Player {
     const tf = this.keys.aim && this.vm[this.cur].canAim && this.reloading <= 0 ? (WEAPONS[this.cur].zoomFov || 56) : this.sprinting ? 88 : 78; cam.fov = damp(cam.fov, tf, 9, dt); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     // flashlight follows with lag
     const d = new THREE.Vector3(); cam.getWorldDirection(d); this.lampDir = (this.lampDir || d.clone()).lerp(d, 1 - Math.exp(-16 * dt)).normalize();
-    this.lamp.position.copy(cam.position).addScaledVector(d, 0.1); this.lampTarget.position.copy(cam.position).addScaledVector(this.lampDir, 10); this.lamp.visible = this.lampOn && g.dayAmt < 0.55;
-    // brighter the closer the beam lands on a wall / the ground, but the lit surface is held to a fixed ceiling so it never flashbangs.
-    // (spot light: lit surface brightness E = intensity / distance^2, so we choose E per distance and derive the intensity from it)
-    if (this.lampOn) {
-      this.lampT -= dt; if (this.lampT <= 0) { this.lampT = 0.04; const o = cam.position, ld = this.lampDir; let dd = g.world.rayFirst(o.x, o.y, o.z, ld.x, ld.y, ld.z, 40);
-        // anything inside the cone of the beam counts, not only what the centre ray hits: a zombie right next to you must not be blasted by a beam sized for a far wall
-        for (const z of g.zombies.list) { if (!z.alive) continue; const vx = z.p.x - o.x, vy = z.p.y + 1 * z.sc - o.y, vz = z.p.z - o.z, l = Math.hypot(vx, vy, vz); if (l > dd + 2 || l < 0.05) continue; const cosA = (vx * ld.x + vy * ld.y + vz * ld.z) / l; if (cosA > 0.8) dd = Math.min(dd, Math.max(0.3, l - 0.35 * z.sc)); }
-        this.lampDist = dd; }
-      const dist = clamp(this.lampDist, 0.3, 40), near = smooth(0, 1, 1 - clamp(dist / 14, 0, 1)), E = this.lampE[0] + this.lampE[1] * near, want = clamp(E * dist * dist, 0.8, 1600);
+    this.lamp.position.copy(cam.position).addScaledVector(d, 0.1); this.lampTarget.position.copy(cam.position).addScaledVector(this.lampDir, 10);
+    // The light is never switched with .visible (that changes the number of lights in the scene and every material in the game has to be recompiled: a visible hitch each time
+    // you toggled it or the sun came up). It is simply set to zero brightness instead.
+    const lit = this.lampOn && (g.dayAmt < 0.55 || g.underground);
+    if (lit) {
+      // How bright the beam is: what matters is how bright the surfaces INSIDE the cone get, not just the one under the centre of the beam. A wall one metre away at the edge of the
+      // beam would otherwise be blown out whenever the middle of it lands on something far away (a doorway, a long street). So several rays are cast across the cone (a centre ray
+      // and a ring of six) and the nearest hit sets the brightness; a zombie inside the cone counts as a surface too.
+      // (spot light with decay 1: lit surface brightness E = intensity / distance, so we pick the E we want at the nearest surface and derive the intensity from it)
+      this.lampT -= dt; if (this.lampT <= 0) {
+        this.lampT = 0.04; const o = cam.position, ld = this.lampDir, w = g.world;
+        const dc = w.rayFirst(o.x, o.y, o.z, ld.x, ld.y, ld.z, 40); let dn = dc;
+        const ring = this._ring || (this._ring = { u: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Vector3() });
+        ring.u.set(Math.abs(ld.y) > 0.95 ? 1 : 0, Math.abs(ld.y) > 0.95 ? 0 : 1, 0).cross(ld).normalize(); ring.v.copy(ld).cross(ring.u).normalize();
+        const ca = Math.cos(0.21), sa = Math.sin(0.21);
+        for (let k = 0; k < 6; k++) {
+          const th = k * Math.PI / 3 + 0.3, cx = Math.cos(th) * sa, cy = Math.sin(th) * sa; ring.r.set(ld.x * ca + ring.u.x * cx + ring.v.x * cy, ld.y * ca + ring.u.y * cx + ring.v.y * cy, ld.z * ca + ring.u.z * cx + ring.v.z * cy);
+          dn = Math.min(dn, w.rayFirst(o.x, o.y, o.z, ring.r.x, ring.r.y, ring.r.z, 40) * 1.25);   // (a surface seen at an angle is lit less, so its distance counts for a bit more)
+        }
+        for (const z of g.zombies.list) { if (!z.alive) continue; const vx = z.p.x - o.x, vy = z.p.y + 1 * z.sc - o.y, vz = z.p.z - o.z, l = Math.hypot(vx, vy, vz); if (l > dn + 2 || l < 0.05) continue; const cosA = (vx * ld.x + vy * ld.y + vz * ld.z) / l; if (cosA > 0.86) dn = Math.min(dn, Math.max(0.3, l - 0.35 * z.sc)); }
+        this.lampDist = dc; this.lampNear = dn;
+      }
+      const EMAX = 4.2, near = clamp(this.lampNear === undefined ? 20 : this.lampNear, 0.25, 40), far = clamp(this.lampDist, 0.25, 40);
+      const want = clamp(Math.min(Math.max(EMAX * near, 0.55 * far), 2.4 * EMAX * near), 0.9, 190);
       this.lampI = want < this.lampI ? want : damp(this.lampI, want, 9, dt); this.lamp.intensity = this.lampI;   // dims at once, brightens gently
-    }
+    } else { this.lampI = damp(this.lampI, 0, 30, dt); this.lamp.intensity = this.lampI < 0.02 ? 0 : this.lampI; }
     g.audio.setListener(cam); this.vmCam.fov = 62; this.vmCam.aspect = cam.aspect; this.vmCam.updateProjectionMatrix();
   }
   shake(dur, amt) { if (amt * 0 + amt >= this.shakeA * (this.shakeT / (this.shakeD || 1)) || this.shakeT <= 0) { this.shakeT = this.shakeD = dur; this.shakeA = amt; } }
 
+  /** climb a manhole ladder: walk to the foot of it, go up / down rung by rung (the camera steps with every rung), come out at the other end */
+  startLadder(m, dir) {
+    const down = dir === 'down'; this.ladder = { m, down, t: 0, dur: 3.3, x0: this.x, z0: this.z, y0: this.y, rung: 0 }; this.vel.set(0, 0); this.vy = 0; this.grounded = false; this.stance = 0; this.faceTarget = null;
+    this.g.audio.play('clank', { vol: 0.5, jitter: true });
+  }
+  ladderUpdate(dt) {
+    const L = this.ladder, m = L.m, g = this.g, w = g.world; L.t += dt; const k = clamp(L.t / L.dur, 0, 1), sm = (a) => a * a * (3 - 2 * a);
+    const yTop = 0, yBot = SY, a = clamp(k / 0.2, 0, 1), b = clamp((k - 0.2) / 0.68, 0, 1);
+    const ox = m.x, oz = m.z + 0.12;   // the hole (the ladder is on its north wall: you face north, yaw 0)
+    this.x = L.x0 + (ox - L.x0) * sm(a); this.z = L.z0 + (oz - L.z0) * sm(a);
+    const dist = yTop - yBot, rungs = 17, q = b * rungs, whole = Math.floor(q), fr = q - whole, step = (whole + sm(clamp(fr * 1.5, 0, 1))) / rungs;   // moves in hand-over-hand steps
+    this.y = L.down ? (k < 0.2 ? L.y0 : Math.max(yBot, yTop - dist * step)) : (k < 0.2 ? L.y0 : Math.min(yTop, yBot + dist * step));
+    if (whole !== L.rung && b > 0 && b < 1) { L.rung = whole; g.audio.play('clank', { vol: 0.22, jitter: true, rate: 1.6 }); g.shake(0.1, 0.012); }
+    this.eye = EYE[0]; this.eyeY = this.y + this.eye + Math.sin(q * Math.PI) * 0.03;
+    let dy = 0 - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-6 * dt)); this.pitch += ((L.down ? -0.05 : 0.12) - this.pitch) * (1 - Math.exp(-5 * dt));
+    this.floor = this.y < -2 ? -1 : 0; this.moving = false; this.sprinting = false; g.setUnderground(this.y < -2);
+    if (k >= 1) {
+      this.ladder = null; this.vy = 0;
+      if (L.down) { this.y = yBot; this.x = m.x; this.z = m.z + 0.85; } else { this.y = 0; this.x = m.x - 0.15; this.z = m.z + 1.05; }
+      const pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, 1.8); this.x = pos.x; this.z = pos.z; this.grounded = true;
+      g.audio.play('clank', { vol: 0.35, jitter: true, rate: 0.8 }); if (L.down && g.onEnterSewer) g.onEnterSewer(); if (!L.down && g.onLeaveSewer) g.onLeaveSewer(m);
+    }
+  }
   updateInteract(dt) {
     this.interact = this.g.paused || this.g.over ? null : this.findInteractable(); const p = this.promptFor(this.interact); if (p !== this.lastPrompt) { this.lastPrompt = p; this.g.hud.prompt(p); }
   }
@@ -498,6 +578,6 @@ export class Player {
     for (const l of this.g.world.lamps) { if (!l.on || l.f < 0.05) continue; const d = Math.hypot(l.x - px, l.y - py, l.z - pz); if (d > l.range) continue; const f = 1 - d / l.range; s += Math.min(1, l.power) * l.f * f * f; }
     if (this.lampOn) s += 0.55; this.light = clamp(s + this.g.dayAmt, 0, 1);
   }
-  reset(x, y, z, yaw) { this.x = x; this.y = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.vel.set(0, 0); this.vy = 0; this.stamina = 100; this.stance = 0; this.sliding = 0; this.dying = 0; this.roll = 0; this.reloading = 0; this.raise = 0; this.eye = 1.62; this.lampDir = null; this.recoilDebt = 0; this.bloom = 0;
-    this.nextFire = 0; this.nextGren = 0; this.lastShot = -9; this.pendingMelee = null; this.clicked = false; this.emptyClick = false; this.jumpQ = 0; this.standReq = false; this.ctrlHeld = false; this.ctrlConsumed = false; this.ctrlT = 0; this.reloadAnim = 0; this.swing = 1; this.sprintLock = false; this.staminaCd = 0; this.lampI = 300; this.grenades = clamp(Math.max(this.grenades, 2), 0, GRENADE_MAX); }
+  reset(x, y, z, yaw) { this.x = x; this.y = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.ladder = null; this.frozenT = 0; this.netT = 0; this.poisonT = 0; this.poisonTick = 0; this.faceTarget = null; this.vel.set(0, 0); this.vy = 0; this.stamina = 100; this.stance = 0; this.sliding = 0; this.dying = 0; this.roll = 0; this.reloading = 0; this.raise = 0; this.eye = 1.62; this.lampDir = null; this.recoilDebt = 0; this.bloom = 0;
+    this.nextFire = 0; this.nextGren = 0; this.lastShot = -9; this.pendingMelee = null; this.clicked = false; this.emptyClick = false; this.jumpQ = 0; this.standReq = false; this.ctrlHeld = false; this.ctrlConsumed = false; this.ctrlT = 0; this.reloadAnim = 0; this.swing = 1; this.sprintLock = false; this.staminaCd = 0; this.lampI = 20; this.grenades = clamp(Math.max(this.grenades, 2), 0, GRENADE_MAX); }
 }
