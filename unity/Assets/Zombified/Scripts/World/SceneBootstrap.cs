@@ -50,6 +50,7 @@ public class SceneBootstrap : MonoBehaviour
 
         var player = PlayerFactory.Build(gen.playerStart, 0f, out Camera cam);
         HudBuilder.Build(player, cam);
+        if (GameManager.Instance.currentLevel == 1) SewerIntro.Begin(player, gen);   // the game starts in the sewer, next to a dying survivor
 
         var pooler = Make<ObjectPooler>("ZombiePool");
         var spawner = Make<ZombieSpawner>("ZombieSpawner"); spawner.spawnPoints = gen.spawnPoints.ToArray();
