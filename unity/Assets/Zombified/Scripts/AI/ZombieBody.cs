@@ -10,6 +10,8 @@ public class ZombieBody : MonoBehaviour
     public Transform model, pelvis, torso, head, upperArmL, foreArmL, upperArmR, foreArmR, thighL, shinL, thighR, shinR;
     public Renderer[] skinRenderers;
     public GameObject eyes;
+    public GameObject extraLimbs; public Transform[] extraUpper, extraLower;   // the crawler's four extra limbs
+    bool crawlerMode;
 
     Transform[] parts; Vector3[] restPos; Quaternion[] restRot; Vector3 headScale, modelScale;
     ZombieAI ai; ZombieHealth health; Rigidbody rootRb;
@@ -38,7 +40,10 @@ public class ZombieBody : MonoBehaviour
         {
             if (health.tier == ZombieHealth.ZombieTier.Strong) { s = 1.2f; tint = Color.Lerp(tint, new Color(0.5f, 0.55f, 0.45f), 0.5f); }
             else if (health.tier == ZombieHealth.ZombieTier.Boss) { s = 1.6f; tint = new Color(0.55f, 0.5f, 0.5f); }
+            else if (health.tier == ZombieHealth.ZombieTier.Crawler) { s = 0.9f; tint = new Color(0.72f, 0.68f, 0.6f); }
         }
+        crawlerMode = health != null && health.tier == ZombieHealth.ZombieTier.Crawler;
+        if (extraLimbs != null) extraLimbs.SetActive(crawlerMode);
         model.localScale = modelScale * s;
         if (health != null && health.tier == ZombieHealth.ZombieTier.Strong) model.localScale = new Vector3(modelScale.x * 1.32f, modelScale.y * 1.2f, modelScale.z * 1.25f);
         foreach (var r in skinRenderers) { if (r == null) continue; r.GetPropertyBlock(mpb); mpb.SetColor("_BaseColor", tint); r.SetPropertyBlock(mpb); }
@@ -76,6 +81,29 @@ public class ZombieBody : MonoBehaviour
         Set(head, 2, Quaternion.Euler(-lean * 0.5f + 6f, Mathf.Sin(time * 0.5f + idleSeed) * 10f, 12f + Mathf.Sin(time * 0.9f + idleSeed) * 6f + flinchSide * 25f * flinch));
         pelvis.localPosition = restPos[0] + new Vector3(Mathf.Sin(phase * 0.5f) * 0.03f * stride, -Mathf.Abs(Mathf.Sin(phase)) * 0.035f * stride, 0);
         pelvis.localRotation = restRot[0] * Quaternion.Euler(0, Mathf.Sin(phase * 0.5f) * -6f * stride, Mathf.Sin(phase) * 3f * stride);
+        if (crawlerMode) CrawlerPose(stride, attack);
+    }
+
+    /// <summary>On all fours: body low, torso nearly horizontal, head raised; two arms + two legs + four extra limbs scuttle in an alternating gait.</summary>
+    void CrawlerPose(float stride, float attack)
+    {
+        pelvis.localPosition = restPos[0] + new Vector3(0, -0.4f + attack * 0.12f, 0);
+        pelvis.localRotation = restRot[0] * Quaternion.Euler(0, Mathf.Sin(phase * 0.5f) * -7f * stride, 0);
+        Set(torso, 1, Quaternion.Euler(75f - attack * 40f, Mathf.Sin(phase * 0.5f) * 7f * stride, Mathf.Sin(time * 2.3f) * 2f));
+        Set(head, 2, Quaternion.Euler(-69f + attack * 14f + Mathf.Sin(time * 1.1f + idleSeed) * 4f, Mathf.Sin(time * 0.9f + idleSeed) * 12f, 10f));
+        float a = phase, b = phase + Mathf.PI, la = Mathf.Max(0f, Mathf.Sin(a)), lb = Mathf.Max(0f, Mathf.Sin(b));
+        Set(upperArmL, 3, Quaternion.Euler(-83f + Mathf.Sin(a) * 28f * stride - attack * 50f, 0, 17f)); Set(foreArmL, 4, Quaternion.Euler(-20f - la * 32f * stride, 0, 0));
+        Set(upperArmR, 5, Quaternion.Euler(-83f + Mathf.Sin(b) * 28f * stride - attack * 50f, 0, -17f)); Set(foreArmR, 6, Quaternion.Euler(-20f - lb * 32f * stride, 0, 0));
+        Set(thighL, 7, Quaternion.Euler(-57f + Mathf.Sin(a + 1.6f) * 26f * stride, 0, -29f)); Set(shinL, 8, Quaternion.Euler(97f + Mathf.Max(0f, Mathf.Sin(a + 1.6f)) * 23f * stride, 0, 0));
+        Set(thighR, 9, Quaternion.Euler(-57f + Mathf.Sin(b + 1.6f) * 26f * stride, 0, 29f)); Set(shinR, 10, Quaternion.Euler(97f + Mathf.Max(0f, Mathf.Sin(b + 1.6f)) * 23f * stride, 0, 0));
+        if (extraUpper == null) return;
+        for (int i = 0; i < extraUpper.Length; i++)
+        {
+            if (extraUpper[i] == null || extraLower[i] == null) continue;
+            float side = (i % 2 == 0) ? -1f : 1f, fwd = (i / 2 == 1) ? 23f : -23f, sw = Mathf.Sin(phase + i * Mathf.PI * 0.5f + 0.6f), lift = Mathf.Max(0f, sw);
+            extraUpper[i].localRotation = Quaternion.Euler(-74f + fwd + sw * 20f * stride - attack * 28f, 0, side * 49f);
+            extraLower[i].localRotation = Quaternion.Euler(9f + lift * 40f * stride, 0, -side * 49f);
+        }
     }
 
     void Set(Transform t, int i, Quaternion delta) { t.localRotation = restRot[i] * delta; }
