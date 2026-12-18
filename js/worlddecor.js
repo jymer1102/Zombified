@@ -112,12 +112,19 @@ export function installDecor(World) {
       }
     },
     /** plinth, cornice, a belt course between floors, corner pilasters and a drain pipe */
-    facadeDetail(sides, floors, cx, cz) {
+    facadeDetail(sides, floors, cx, cz, door = null, doorSide = -1) {
       const c = { collide: false, uv: 1.5 };
       for (let s = 0; s < 4; s++) {
         const sd = sides[s], n = NRM[s], alongX = sd.dx !== 0, mx = sd.ox + sd.dx * sd.len / 2 + n.x * 0.15, mz = sd.oz + sd.dz * sd.len / 2 + n.z * 0.15, L = sd.len;
-        const strip = (y, h, dep, len, off) => this.box('concrete', mx + n.x * off, y, mz + n.z * off, alongX ? len : dep, h, alongX ? dep : len, c);
-        strip(0.25, 0.5, 0.1, L + 0.3, 0.04); strip(floors * FH - 0.08, 0.16, 0.2, L + 0.4, 0.08); if (floors === 2) strip(FH, 0.2, 0.1, L + 0.2, 0.04);
+        // a strip along the wall from t0 to t1 (metres from the start of the wall, may stick out a little past both ends)
+        const stripAt = (y, h, dep, t0, t1, off) => { const m = (t0 + t1) / 2 - L / 2, len = t1 - t0; this.box('concrete', mx + sd.dx * m + n.x * off, y, mz + sd.dz * m + n.z * off, alongX ? len : dep, h, alongX ? dep : len, c); };
+        const strip = (y, h, dep, len, off) => stripAt(y, h, dep, -(len - L) / 2, L + (len - L) / 2, off);
+        // the base course must not run across the doorway (it used to cover the bottom of the door opening): it stops 0.12 m short of the frame on both sides
+        if (door && s === doorSide) {
+          const dt = (door.x - sd.ox) * sd.dx + (door.z - sd.oz) * sd.dz, gap = 1.05;
+          if (dt - gap > -0.15) stripAt(0.25, 0.42, 0.06, -0.15, dt - gap, 0.025); if (dt + gap < L + 0.15) stripAt(0.25, 0.42, 0.06, dt + gap, L + 0.15, 0.025);
+        } else strip(0.25, 0.42, 0.06, L + 0.3, 0.025);
+        strip(floors * FH - 0.08, 0.16, 0.2, L + 0.4, 0.08); if (floors === 2) strip(FH, 0.13, 0.06, L + 0.2, 0.025);
       }
       for (const sd of sides) this.box('concrete', sd.ox, (floors * FH + 0.1) / 2, sd.oz, 0.5, floors * FH + 0.1, 0.5, c);
       const k = this.drng.int(0, 4), sd = sides[k], dx = sd.ox - cx, dz = sd.oz - cz, l = Math.hypot(dx, dz) || 1;
@@ -127,10 +134,12 @@ export function installDecor(World) {
     // ---------------------------------------------------------------- decals
     /** a decal (picture lying on a surface with normal n); decals with the same picture in the same building are merged into one mesh in flushDecals() */
     addDecal(key, x, y, z, n, w, h, roll = 0, yaw = null, B = this.curB) {
+      // (the wall normals the building code passes around, NRM / WALL_NRM, only have x and z: a missing y used to turn the whole decal into NaN, which is why the graffiti, hand prints and claw marks outside never showed up)
+      const nx = n.x || 0, ny = n.y || 0, nz = n.z || 0;
       const g = new THREE.PlaneGeometry(w, h); if (roll) g.rotateZ(roll);
-      if (n.y > 0.85) { g.rotateX(-Math.PI / 2); g.rotateY(yaw === null ? this.drng.range(0, TAU) : yaw); } else if (n.y < -0.85) g.rotateX(Math.PI / 2); else g.rotateY(Math.atan2(n.x, n.z));
+      if (ny > 0.85) { g.rotateX(-Math.PI / 2); g.rotateY(yaw === null ? this.drng.range(0, TAU) : yaw); } else if (ny < -0.85) g.rotateX(Math.PI / 2); else g.rotateY(Math.atan2(nx, nz));
       const o = 0.014 + ((this.decalN = ((this.decalN || 0) + 1) % 8)) * 0.0007;
-      g.translate(x + n.x * o, y + n.y * o, z + n.z * o);
+      g.translate(x + nx * o, y + ny * o, z + nz * o);
       const k = key + '#' + (B ? B.id : 'g'); (this.decalGroups[k] || (this.decalGroups[k] = [])).push(g);
     },
     flushDecals() {
