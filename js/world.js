@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp, TAU } from './util.js';
 import { ctex, ammoLabelCanvas, barrelLabelCanvas, plaqueCanvas, billboardCanvas, medCanvas } from './textures.js';
-import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_OPEN, STORE_WEAPONS, GUN_LABEL } from './config.js';
+import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_OPEN, STORE_WEAPONS, STORE_EXTRAS, GUN_LABEL } from './config.js';
 import { ammoRoom } from './combat.js';
 import { CarBody, restPose, qFromEuler, qSlerp, lowestRel, comOffset } from './carphys.js';
 import { chunkTriangles, planChunk, stepChunk } from './shatter.js';
 import { artTex } from './art.js';
 import { installDecor } from './worlddecor.js';
+import { installSewer, SY } from './sewer.js';
 const WALL_NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }];   // outward normal of each of a building's four walls
 
 export const FH = 3.3;      // floor height
@@ -34,7 +35,7 @@ const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', pla
 
 class Nav {
   // b0: what blocks the PLAYER (also used for spawn points); bz: what blocks a ZOMBIE: the same, except that crates and barriers do not (zombies climb over them)
-  constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.bz = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); }
+  constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.bz = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); this.bS = new Uint8Array(NAV_N * NAV_N).fill(1); }
   cell(v) { return clamp(Math.floor((v - NAV_O) / CELL), 0, NAV_N - 1); }
   center(i) { return NAV_O + (i + 0.5) * CELL; }
   centerOf(idx, out) { out.x = this.center(idx % NAV_N); out.z = this.center((idx / NAV_N) | 0); return out; }
@@ -90,6 +91,7 @@ export class World {
     this.batches = {}; this.mats = this.makeMaterials();
     this.climbables = [];   // low props (crates, barriers, low boxes) that zombies can haul themselves over, see Zombie.tryClimb()
     this.lamps = []; this.pickups = []; this.signs = []; this.barrels = []; this.spawn = []; this.stairs = []; this.slabRects = [];
+    this.fixtures = []; this.manholes = []; this.drains = []; this.survivor = null;
     this.interiors = []; this.playerStart = { x: 0, y: 0, z: -44 };
     this.lightPool = []; this.lightTimer = 0; this.shadowBudget = 0;
     const n = quality.lights; for (let i = 0; i < n; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 16, 1.6); l.userData.slot = i; scene.add(l); this.lightPool.push(l); }
@@ -163,7 +165,8 @@ export class World {
     return hit;
   }
   groundAt(x, z, r, feet) {
-    let g = 0; this.query(x - r, z - r, x + r, z + r, (c) => {
+    // (down in the sewer the street at y = 0 is not the floor: the sewer floor is)
+    let g = feet < -2 ? -40 : 0; this.query(x - r, z - r, x + r, z + r, (c) => {
       if (c.y1 > g && c.y1 <= feet + 0.42) { const nx = clamp(x, c.x0, c.x1), nz = clamp(z, c.z0, c.z1); if ((x - nx) * (x - nx) + (z - nz) * (z - nz) < r * r) g = c.y1; }
     });
     return g;
@@ -190,8 +193,8 @@ export class World {
     return best;
   }
   los(ax, ay, az, bx, by, bz) {
-    const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders;
-    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < 0.3) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
+    const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders, lowY = ay < -2 || by < -2 ? -6 : 0.3;   // (underground: the sewer walls count; on the street they are ignored)
+    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < lowY) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
     return true;
   }
 
@@ -261,6 +264,7 @@ export class World {
     const r = this.rng;
     this.makeDropLamps();
     this.ground(); this.perimeter(); this.station();
+    try { this.buildSewer(); } catch (e) { console.warn('sewer failed to build', e); this.manholes = []; this.survivor = null; }   // (the street above is complete without it)
     const g = [-30, 0, 30];   // the only store is the one at the spawn (station()); every building on the map is an ordinary building
     for (const x of g) for (const z of g) {
       if (x === 0 && z === -30) continue;
@@ -284,7 +288,7 @@ export class World {
     const h = 5, th = 1, L = HALF * 2 + 4;
     this.box('concrete', 0, h / 2, -HALF - th / 2, L, h, th, { uv: 3 }); this.box('concrete', 0, h / 2, HALF + th / 2, L, h, th, { uv: 3 });
     this.box('concrete', -HALF - th / 2, h / 2, 0, th, h, L, { uv: 3 }); this.box('concrete', HALF + th / 2, h / 2, 0, th, h, L, { uv: 3 });
-    for (const [x, z] of [[-30, -47], [30, -47], [-47, 0], [47, 0], [0, 47], [-30, 47], [30, 47]]) this.lamp(x, 5.2, z, { color: 0xcfe0ff, power: 1.4, range: 26, flicker: this.rng.chance(0.4) ? 'dying' : 'none', ground: true });
+    // (the lights that used to hang on the perimeter wall had no lamp post to belong to: removed. The street is lit by the lamp posts only.)
   }
 
   station() {
@@ -292,10 +296,10 @@ export class World {
     this.box('concrete', 0, 1.6, -36, 14, 3.2, 0.5); this.box('roof', 0, 3.35, -36.8, 14.6, 0.2, 2.2);
     this.box('concrete', -7, 1.6, -37.2, 0.4, 3.2, 2.4); this.box('concrete', 7, 1.6, -37.2, 0.4, 3.2, 2.4);
     // the start-area store: every item on one long board facing the spawn, with the big STORE sign on the roof
-    this.storeBoard({ x: 0, z: -36.28 }, { x: 0, z: -1 }, { x: 1, z: 0 }, STORE_WEAPONS, 2.6, 1.85);
+    this.storeBoard({ x: 0, z: -36.28 }, { x: 0, z: -1 }, { x: 1, z: 0 }, [...STORE_WEAPONS, ...STORE_EXTRAS], 2.6, 1.85);
     this.billboard(0, 5.55, -36.7, { x: 0, z: -1 }, 9, 2.25);
     this.stores.push({ x: 0, z: -34, name: 'STORE' });
-    this.lamp(0, 3.0, -37, { color: 0xb8ffc0, power: 1.4, range: 14, glow: 1.5 }); this.lamp(0, 3.0, -33.5, { power: 1, range: 12, flicker: 'subtle' });
+    this.lamp(0, 3.0, -37, { color: 0xb8ffc0, power: 1.4, range: 14, glow: 0 }); this.lamp(0, 3.0, -33.5, { power: 1, range: 12, flicker: 'subtle', glow: 0 });
     this.crate(-9, -34, 1.1); this.crate(-9.1, -32.8, 0.8); this.crate(9.5, -33, 1.0);
     this.barrier(-6, -26, 0); this.barrier(6, -26, 0); this.barrier(0, -24, Math.PI / 2);
   }
@@ -312,10 +316,10 @@ export class World {
       const tex = ctex(plaqueCanvas(GUN_LABEL[item], SHOP[item], rar.css, 'locked', 'OPENS WAVE ' + STORE_OPEN)), pw = Math.min(pitch * 0.92, 1.5);
       const pm = new THREE.Mesh(new THREE.PlaneGeometry(pw, pw * 0.625), new THREE.MeshBasicMaterial({ map: tex })); pm.position.set(px + n.x * 0.1, 1.2, pz + n.z * 0.1); pm.rotation.y = yaw; this.decor(pm);
       const glow = this.lamp(px + n.x * 0.5, 2.4, pz + n.z * 0.5, { color: rar.color, power: 0.06, range: 3, glow: 1.6 * rar.glow });
-      const slot = { kind: 'shop', item, price: SHOP[item], ammoPrice: AMMO_PRICE[item], ammoAmount: AMMO_AMOUNT[item], x: px, y: 1.8, z: pz, ix: px + n.x * 0.4, iy: 1.7, iz: pz + n.z * 0.4, tex, rarity: rar, bid: this.curB ? this.curB.id : -1, glow, dead: false, state: 'closed' };
+      const extra = STORE_EXTRAS.includes(item), slot = { kind: 'shop', item, extra, price: SHOP[item], ammoPrice: AMMO_PRICE[item], ammoAmount: AMMO_AMOUNT[item], x: px, y: 1.8, z: pz, ix: px + n.x * 0.4, iy: 1.7, iz: pz + n.z * 0.4, tex, rarity: rar, bid: this.curB ? this.curB.id : -1, glow, dead: false, state: 'closed' };
       this.signs.push(slot);
     }
-    this.lamp(c.x + n.x * 1.2, 3.0, c.z + n.z * 1.2, { color: 0xfff0d0, power: 1.1, range: 9, flicker: 'subtle', glow: 0.9 });
+    this.lamp(c.x + n.x * 1.2, 3.0, c.z + n.z * 1.2, { color: 0xfff0d0, power: 1.1, range: 9, flicker: 'subtle', glow: 0 });
   }
   /** the big lit STORE sign on the roof (two planes back to back so the text reads from both sides) */
   billboard(x, y, z, n, w, h) {
@@ -325,7 +329,7 @@ export class World {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, h + 0.3, 0.16), dark); grp.add(frame);
     for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), dark); post.position.set(sx * w * 0.38, -h / 2 - 1.0, 0); grp.add(post); }
     grp.rotation.y = yaw; grp.traverse((o) => { if (o.isMesh) o.castShadow = false; }); this.decor(grp);
-    const bl = this.lamp(x + n.x * 2, y, z + n.z * 2, { color: 0xffc27a, power: 1.3, range: 20, flicker: 'subtle', glow: 2.6 }); this.billboards.push({ tex, lamp: bl, bid: this.curB ? this.curB.id : -1, key: '' });
+    const bl = this.lamp(x + n.x * 2, y, z + n.z * 2, { color: 0xffc27a, power: 1.3, range: 20, flicker: 'subtle', glow: 0 }); this.billboards.push({ tex, lamp: bl, bid: this.curB ? this.curB.id : -1, key: '' });
     return grp;
   }
   /** The store opens at wave 15. Every plaque shows what you can do with that weapon right now: buy it, refill its ammo, or nothing (ammo full / store closed). */
@@ -334,14 +338,27 @@ export class World {
     for (const b of this.billboards) { const key = open ? 'STORE' : 'OPENS WAVE ' + STORE_OPEN; if (b.key !== key) { b.key = key; b.tex.image = billboardCanvas(key); b.tex.needsUpdate = true; } b.lamp.on = open && !(b.bid >= 0 && !this.buildings[b.bid].alive); }
     for (const s of this.signs) {
       if (s.kind !== 'shop') continue; let state = 'closed';
-      if (open) state = !owned[s.item] ? 'buy' : P && ammoRoom(s.item, P.ammo[s.item]) <= 0 ? 'full' : 'refill';
+      if (open && s.extra) state = P && P.cannotBuyExtra(s.item) ? 'full' : 'buy';
+      else if (open) state = !owned[s.item] ? 'buy' : P && ammoRoom(s.item, P.ammo[s.item]) <= 0 ? 'full' : 'refill';
       if (s.state === state && s.drawn) continue; s.state = state; s.drawn = true;
       const name = GUN_LABEL[s.item], css = s.rarity.css, fmt = (n) => n.toLocaleString('en-US');
+      if (s.extra) { s.tex.image = state === 'closed' ? plaqueCanvas(name, fmt(s.price), css, 'locked', 'OPENS WAVE ' + STORE_OPEN) : state === 'full' ? plaqueCanvas(name, '', css, 'full') : plaqueCanvas(name, fmt(s.price), css, 'buy', s.item === 'armor' ? '[E]  BUY VEST' : '[E]  REFILL HEALTH'); s.tex.needsUpdate = true; continue; }
       s.tex.image = state === 'closed' ? plaqueCanvas(name, fmt(s.price), css, 'locked', 'OPENS WAVE ' + STORE_OPEN) : state === 'buy' ? plaqueCanvas(name, fmt(s.price), css, 'buy', '[E]  BUY WEAPON') : state === 'refill' ? plaqueCanvas(name, fmt(s.ammoPrice), css, 'buy', '[E]  REFILL AMMO') : plaqueCanvas(name, '', css, 'full');
       s.tex.needsUpdate = true;
     }
   }
 
+  /** is there room for a prop with this footprint (half sizes hx, hz) here? Nothing solid within `margin` of it and no other prop already registered there. Used so that nothing overlaps. */
+  propFree(x, z, hx, hz = hx, margin = 0.45, y = 0.12, ytop = 2.2) {
+    if (Math.abs(x) > 45.2 || Math.abs(z) > 45.2 || this.fixtureNear(x, z, hx + margin, hz + margin)) return false; let free = true;
+    this.query(x - hx - margin, z - hz - margin, x + hx + margin, z + hz + margin, (k) => {
+      if (!free || k.y1 < y + 0.03 || k.y0 > y + ytop) return;
+      if (k.x1 > x - hx - margin && k.x0 < x + hx + margin && k.z1 > z - hz - margin && k.z0 < z + hz + margin) free = false;
+    });
+    return free;
+  }
+  /** barrels explode in a 7 m radius: two barrels are never closer than 9 m to each other, so one bullet can never set off a whole chain */
+  barrelOk(x, z) { for (const b of this.barrels) if (Math.hypot(b.x - x, b.z - z) < 9) return false; return true; }
   crate(x, z, s, y = 0, climb = y < 0.5) { this.box('crate', x, y + s / 2, z, s, s, s, { climb }); }
   /** A New Jersey concrete road barrier: wide base with a small toe, sloped faces, narrow top, two lifting-pin holes on each side. 3 m long, 0.81 m high. */
   barrier(x, z, ry = 0) {
@@ -416,10 +433,9 @@ export class World {
       for (let i = 0; i < steps; i++) { const h = rise * (i + 1); this.box('concrete', sx + run * (i + 0.5), 0.12 + h / 2, sz, run, h, 1.2, { uv: 1 }); }
       this.stairDetail(sx, sz, steps, run, rise);
       stair = { bx: sx - 1.3, bz: sz, tx: sx + steps * run + 0.8, tz: sz, x0: sx, x1: sx + steps * run, z: sz, bounds: { x0, x1, z0, z1 } }; this.stairs.push(stair);
-      this.lamp(sx + 5, FH - 0.0 + 2.9, sz + 0.3, { color: 0xffd9a0, power: 0.9, range: 12, flicker: r.chance(0.5) ? 'unstable' : 'none' });
     }
     this.box('roof', cx, floors * FH + 0.15, cz, w + 0.6, 0.3, d + 0.6, { uv: 3 });
-    this.roofDetail(cx, cz, w, d, floors); this.facadeDetail(sides, floors, cx, cz);
+    this.roofDetail(cx, cz, w, d, floors); this.facadeDetail(sides, floors, cx, cz, doorPos, doorSide);
     { const holes = []; const dc = r.range(2, w - 2); holes.push({ a: dc - 0.65, b: dc + 0.65, y0: 0, y1: 2.3 }); let pz = cz + r.range(-0.5, 1);
       if (doorPos && Math.abs(pz - doorPos.z) < 2.2 && (doorSide === 1 || doorSide === 3)) pz = clamp(doorPos.z + (doorPos.z > cz ? -2.6 : 2.6), z0 + 3.6, z1 - 2);   // never wall off a side door
       this.partitionZ = pz; this.wall(x0, pz, 1, 0, w, 0, FH, 0.2, holes, 'plaster', 'wood'); }
@@ -436,12 +452,14 @@ export class World {
       if (stair && px < stair.x1 + 2.2 && px > x0 && pz > stair.z - 1.6 && pz < stair.z + 1.6) continue;
       if (Math.abs(pz - this.partitionZ) < 1.2) continue;
       if (doorPos && Math.hypot(px - doorPos.x, pz - doorPos.z) < 2.7) continue;   // keep the doorway clear
-      switch (r.int(0, 5)) {
+      const kind = r.int(0, 5), hs = kind === 1 ? 0.95 : kind === 2 ? 0.75 : kind === 3 ? 0.9 : kind === 0 ? 0.65 : 0.34;
+      if (!this.propFree(px, pz, hs, hs, 0.35, y, 1.8)) continue;   // never inside a wall, a stair, a lamp, or on top of another prop
+      switch (kind) {
         case 0: this.crate(px, pz, r.range(0.7, 1.2), y); break;
         case 1: this.box('wood', px, y + 0.4, pz, 1.6, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2, climb: y < 0.5 }); break;
         case 2: this.box('metal', px, y + 1, pz, 1.3, 2, 0.4, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2 }); break;
         case 3: { const alongZ = r.chance(0.5); for (const k of [-0.4, 0.4]) this.crate(px + (alongZ ? 0 : k), pz + (alongZ ? k : 0), 0.8, y); break; }   // two crates side by side
-        default: this.barrel(px, pz, r.chance(0.3), y);
+        default: if (this.barrelOk(px, pz)) this.barrel(px, pz, true, y); else this.crate(px, pz, 0.8, y);
       }
     }
     B.stair = stair; this.interiors.push({ x: cx, z: cz, floors, w, d, door: doorPos, doorSide, b: B });
@@ -459,13 +477,12 @@ export class World {
     const r = this.rng; this.box('sidewalk', cx, 0.05, cz, 25, 0.1, 25, { uv: 3 });
     this.box('rust', cx, 1.4, cz, 2.6, 2.4, 10.5, { uv: 2 }); this.box('metal', cx, 2.7, cz, 2.5, 0.1, 10.3, { collide: false });
     for (const zz of [-3.6, 3.6]) for (const xx of [-1.3, 1.3]) this.cyl('rubber', cx + xx, 0.5, cz + zz, 0.5, 0.4, { collide: false });
-    for (let i = 0; i < 5; i++) { const a = i * 1.2566 + 0.3; this.barrel(cx + Math.cos(a) * 7.5, cz + Math.sin(a) * 7.5, i % 2 === 0); }
-    for (let i = 0; i < 4; i++) { const px = cx + r.range(-9, 9), pz = cz + r.range(-9, 9), s = r.range(0.8, 1.3); if (px > cx + 0.5 && px < cx + 5 && Math.abs(pz - cz) < 2) continue; this.crate(px, pz, s); }
+    for (let i = 0; i < 3; i++) { const a = i * 2.0944 + 0.6; this.barrel(cx + Math.cos(a) * 9.8, cz + Math.sin(a) * 9.8, true); }   // (3 barrels 17 m apart)
+    for (let i = 0; i < 4; i++) { const px = cx + r.range(-9, 9), pz = cz + r.range(-9, 9), s = r.range(0.8, 1.3); if (px > cx + 0.5 && px < cx + 5 && Math.abs(pz - cz) < 2) continue; if (Math.hypot(px - cx, pz - cz) < 7.2 || !this.propFree(px, pz, s / 2, s / 2, 0.5)) continue; this.crate(px, pz, s); }
     // Crate stairs against the east side of the big hull so the roof can be climbed: stacks of 1, 2 and 3 crates, each step 1/3 of the 2.6 m roof height
     // (one jump is about 1.08 m). Zombies cannot use them.
     const sc = 2.6 / 3;
     for (let k = 0; k < 3; k++) for (let n = 0; n <= 2 - k; n++) this.crate(cx + 1.3 + sc * (0.5 + k), cz, sc, sc * n, false);
-    this.lamp(cx, 6.5, cz, { power: 2, range: 20, flicker: 'dying', color: 0xffcf9a, ground: true });
   }
 
   streetLamps() {
@@ -630,7 +647,7 @@ export class World {
   /** is there room for a car here (nothing solid, no other car)? */
   carSpotFree(x, z, ry, self = null, margin = 0.5) {
     const c = Math.cos(ry), s = Math.sin(ry), ex = Math.abs(c) * 0.9 + Math.abs(s) * 2.2 + margin, ez = Math.abs(s) * 0.9 + Math.abs(c) * 2.2 + margin; let free = true;
-    if (Math.abs(x) > 44 || Math.abs(z) > 44) return false;
+    if (Math.abs(x) > 44 || Math.abs(z) > 44 || this.fixtureNear(x, z, ex, ez)) return false;
     this.query(x - ex, z - ez, x + ex, z + ez, (k) => { if (!free || (self && k.car === self) || k.y1 < 0.3 || k.y0 > 1.6) return; if (k.x1 > x - ex && k.x0 < x + ex && k.z1 > z - ez && k.z0 < z + ez) free = false; });
     return free;
   }
@@ -647,15 +664,17 @@ export class World {
     }
   }
   barrelsAndClutter() {
-    const r = this.rng;
-    for (let i = 0; i < 6 + Math.min(this.level, 10) * 2; i++) {
+    const r = this.rng, want = 5 + Math.min(this.level, 10);   // fewer barrels than before, and far apart (see barrelOk)
+    for (let i = 0, n = 0; i < 160 && n < want; i++) {
       let x = r.pick([-15, 15]) + r.range(-2.5, 2.5), z = r.range(-42, 42); if (r.chance(0.5)) { x = r.range(-42, 42); z = r.pick([-15, 15]) + r.range(-2.5, 2.5); }
-      if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 8) continue; this.barrel(x, z, r.chance(0.45));
+      if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 10 || !this.barrelOk(x, z) || !this.propFree(x, z, 0.3, 0.3, 0.8, 0.12, 1.2)) continue; this.barrel(x, z, true); n++;
     }
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0, n = 0; i < 120 && n < 14; i++) {
       const x = r.range(-44, 44), z = r.range(-44, 44); if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 8) continue;
       if (Math.abs(((x + 30) % 30 + 30) % 30 - 15) > 6 && Math.abs(((z + 30) % 30 + 30) % 30 - 15) > 6) continue;
-      if (r.chance(0.5)) this.barrier(x, z, r.chance(0.5) ? 0 : Math.PI / 2); else this.crate(x, z, r.range(0.7, 1.2));
+      if (r.chance(0.5)) { const ry = r.chance(0.5) ? 0 : Math.PI / 2; if (!this.propFree(x, z, ry ? 0.3 : 1.5, ry ? 1.5 : 0.3, 0.9, 0.12, 1.2)) continue; this.barrier(x, z, ry); }
+      else { const sz = r.range(0.7, 1.2); if (!this.propFree(x, z, sz / 2, sz / 2, 0.8, 0.12, 1.4)) continue; this.crate(x, z, sz); }
+      n++;
     }
   }
   makeDropLamps() { for (let i = 0; i < 72; i++) { const l = this.lamp(0, -50, 0, { color: 0xffffff, power: 0.05, range: 3, glow: 1, on: false }); l.pool = true; this.dropLamps.push(l); } }
@@ -665,6 +684,14 @@ export class World {
     const g = new THREE.Group(), std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.6, ...o }), steel = std({ color: 0x4a4e55 }), dark = std({ color: 0x1a1c20 }), olive = std({ color: 0x4a5a34, metalness: 0.4 }), poly = std({ color: 0x24262b, metalness: 0.2, roughness: 0.7 }), wood = std({ color: 0x6a4524, metalness: 0.05, roughness: 0.7 }), brass = std({ color: 0xc89a3a, metalness: 0.9, roughness: 0.3 });
     const box = (w, h, d, m, x, y, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
     const cyl = (r, len, m, x, y, z = 0, rTop = r) => { const geo = new THREE.CylinderGeometry(rTop, r, len, 14); geo.rotateZ(-Math.PI / 2); const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
+    if (type === 'armor') {   // a bulletproof vest: ballistic panels, plate pockets, shoulder straps and cummerbund
+      const nylon = std({ color: 0x2c3326, roughness: 0.9, metalness: 0.05 }), plate = std({ color: 0x15171a, roughness: 0.4, metalness: 0.5 }), webbing = std({ color: 0x4a5238, roughness: 0.95, metalness: 0 });
+      box(0.07, 0.62, 0.52, nylon, 0, 0, 0); box(0.075, 0.5, 0.36, plate, 0.045, -0.02, 0); box(0.075, 0.5, 0.36, plate, -0.045, -0.02, 0);
+      for (const sz of [-1, 1]) { box(0.08, 0.2, 0.1, nylon, 0, 0.38, sz * 0.2); box(0.085, 0.05, 0.12, webbing, 0, 0.5, sz * 0.2); box(0.1, 0.1, 0.07, webbing, 0.055, -0.3, sz * 0.12); }
+      for (let i = 0; i < 4; i++) box(0.095, 0.012, 0.5, webbing, 0.052, -0.22 + i * 0.1, 0); box(0.05, 0.1, 0.18, nylon, 0.07, 0.15, 0);
+      g.scale.setScalar(1.5); g.rotation.y = -Math.PI / 2; g.position.y = 0.3; const wrap = new THREE.Group(); wrap.add(g); wrap.traverse((o) => { if (o.isMesh) o.castShadow = true; }); return wrap;
+    }
+    if (type === 'medkit') { const k = this.itemModel('health'); k.scale.setScalar(3.4); k.position.y = 0.02; const wrap = new THREE.Group(); wrap.add(k); return wrap; }
     if (type === 'sniper') {
       box(0.42, 0.1, 0.06, poly, -0.36, -0.01); box(0.03, 0.13, 0.065, dark, -0.58, -0.01); box(0.36, 0.075, 0.06, steel, 0.02, 0.0); cyl(0.016, 0.8, steel, 0.55, 0.01); cyl(0.024, 0.12, dark, 0.98, 0.01);
       cyl(0.028, 0.34, dark, 0.04, 0.085); cyl(0.04, 0.09, dark, 0.2, 0.085, 0, 0.032); cyl(0.032, 0.06, dark, -0.15, 0.085); box(0.03, 0.04, 0.03, steel, -0.04, 0.05); box(0.03, 0.04, 0.03, steel, 0.14, 0.05);
@@ -757,6 +784,11 @@ export class World {
         if (!free(x, z)) continue; placed.push({ x, z }); this.pickup(x, y, z, type); break;
       }
     }
+    // a few supplies down in the sewers, for the ones brave enough to go and look
+    if (this.sewerSpawn && this.sewerSpawn.length) {
+      const have = ['pistol', 'shotgun', 'ar', 'sniper', 'minigun', 'rpg'].filter((t) => owned[t]), pool = ['health', 'grenade', ...have, ...have];
+      for (let i = 0; i < 4 && pool.length; i++) { const c = rng.pick(this.sewerSpawn); if (!placed.every((q) => Math.hypot(q.x - c.x, q.z - c.z) > 3.2)) continue; placed.push({ x: c.x, z: c.z }); this.pickup(c.x, SY + 0.12, c.z, rng.pick(pool)); }
+    }
   }
   /** barrels that were shot or blown up come back at the start of every level */
   resetBarrels() { for (const b of this.barrels) { const B = b.bid >= 0 ? this.buildings[b.bid] : null; if (B && !B.alive) continue; b.c.dead = false; b.fuse = -1; b.leak = null; b.mesh.visible = true; b.mesh.position.set(b.x, b.y, b.z); } this.navDirty = true; }
@@ -837,6 +869,7 @@ export class World {
     const nav = this.nav; nav.b0.fill(0); nav.bz.fill(0);
     for (const c of this.colliders) if (!c.dead && c.y1 > 0.45 && c.y0 < 1.8) { nav.markBox(nav.b0, c, 0.38, 1); if (!c.climb) nav.markBox(nav.bz, c, 0.38, 1); }   // bz: the zombies' grid, crates and barriers do not block it
     for (const s of this.stairs) s.dBottom = nav.bfs(nav.b0, s.bi);
+    if (this.manholes.length) this.manholeSurface();
   }
 
   // ---------------- glow sprites (instanced additive quads for every lamp) ----------------
@@ -866,6 +899,7 @@ export class World {
       s.bi = nav.freeNear(nav.b0, s.bx, s.bz); s.ti = nav.freeNear(nav.b1, s.tx, s.tz);
       s.dBottom = nav.bfs(nav.b0, s.bi); s.dTop = nav.bfs(nav.b1, s.ti);
     }
+    if (this.manholes.length) this.manholeSurface();
   }
   // every walkable cell on a 1 m grid that the player can actually reach: zombies may now crawl out of the ground anywhere on the map
   makeSpawns() {
@@ -882,24 +916,24 @@ export class World {
   // ---------------- per-frame ----------------
   update(dt, t, cam, playerPos) {
     for (const l of this.lamps) this.updateLamp(l, dt, t);
-    this.updateCars(dt); this.updateDebris(dt); for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
+    this.updateCars(dt); this.updateDebris(dt); if (this.manholes.length) this.updateSewer(dt, t); const under = playerPos.y < -2; for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
     this.lightTimer -= dt;
     if (this.lightTimer <= 0) {
       this.lightTimer = 0.12; const px = playerPos.x, py = playerPos.y, pz = playerPos.z;
       for (const l of this.lamps) l.d = (l.x - px) ** 2 + (l.y - py) ** 2 + (l.z - pz) ** 2;
-      const near = this.lamps.filter((l) => l.on && l.power > 0.3 && l.d < 1600).sort((a, b) => a.d - b.d).slice(0, this.lightPool.length);
+      const near = this.lamps.filter((l) => l.on && l.power > 0.3 && l.d < 1600 && (l.y < -2) === (py < -2)).sort((a, b) => a.d - b.d).slice(0, this.lightPool.length);
       this.lightPool.forEach((pl, i) => { pl.userData.lamp = near[i] || null; });
     }
     for (const pl of this.lightPool) {
       const l = pl.userData.lamp; if (!l) { pl.intensity = 0; continue; }
-      pl.position.set(l.x, l.y, l.z); pl.color.copy(l.color); pl.distance = l.range * 1.4; pl.intensity = l.power * l.f * 38 * nightK;
+      pl.position.set(l.x, l.y, l.z); pl.color.copy(l.color); pl.distance = l.range * 1.4; pl.intensity = l.power * l.f * 38 * (l.y < -2 ? 1 : nightK);
     }
     // glow billboards
     cam.getWorldQuaternion(this.camQuat); const m = this._m, p = this._p, s = this._s, c = this._c;
     for (let i = 0; i < this.lamps.length; i++) {
-      const l = this.lamps[i]; const d2 = (l.x - cam.position.x) ** 2 + (l.z - cam.position.z) ** 2; const vis = l.f > 0.01 && d2 < 70 * 70;
+      const l = this.lamps[i]; const d2 = (l.x - cam.position.x) ** 2 + (l.z - cam.position.z) ** 2; const vis = l.f > 0.01 && d2 < 70 * 70 && (l.y < -2) === under;
       p.set(l.x, l.y, l.z); s.setScalar(vis ? l.glow * (l.ground ? 3.5 : 1.8) : 0); m.compose(p, this.camQuat, s); this.glow.setMatrixAt(i, m);
-      c.copy(l.color).multiplyScalar(l.f * 0.55 * (l.pool ? 1 - day * 0.6 : nightK)); this.glow.setColorAt(i, c);
+      c.copy(l.color).multiplyScalar(l.f * 0.55 * (l.y < -2 ? 1 : l.pool ? 1 - day * 0.6 : nightK)); this.glow.setColorAt(i, c);
       if (l.puddle !== undefined) { c.copy(l.color).multiplyScalar(l.f * 0.22 * nightK); this.puddles.setColorAt(l.puddle, c); }
     }
     this.glow.instanceMatrix.needsUpdate = true; this.glow.instanceColor.needsUpdate = true; this.puddles.instanceColor.needsUpdate = true;
@@ -923,3 +957,4 @@ export class World {
 }
 
 installDecor(World);
+installSewer(World);
