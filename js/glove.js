@@ -36,7 +36,7 @@ function finger(M, lens, radius, curl) {
   const root = new THREE.Group(); let parent = root;
   for (let i = 0; i < lens.length; i++) {
     const j = new THREE.Group(); j.rotation.x = -curl[i]; parent.add(j);
-    const r = radius * (1 - i * 0.14), geo = new THREE.CapsuleGeometry(r, lens[i] - r * 1.4, 3, 8); geo.rotateX(Math.PI / 2);
+    const r = radius * (1 - i * 0.14), geo = new THREE.CapsuleGeometry(r, lens[i] - r * 1.4, 4, 12); geo.rotateX(Math.PI / 2);
     const m = new THREE.Mesh(geo, i === lens.length - 1 ? M.fabric : M.fabric); m.position.z = -lens[i] / 2; j.add(m);
     if (i === 0) { const sl = new THREE.Mesh(new THREE.BoxGeometry(radius * 1.55, radius * 0.5, lens[i] * 0.62), M.tpu); sl.position.set(0, radius * 0.92, -lens[i] * 0.5); j.add(sl); }   // hard knuckle slider
     if (i === lens.length - 1) { const tp = new THREE.Mesh(new THREE.SphereGeometry(r * 0.95, 8, 6), M.pad); tp.scale.set(1, 0.7, 1); tp.position.set(0, -r * 0.35, -lens[i] + r * 0.15); j.add(tp); }   // rubber finger pad
@@ -73,8 +73,19 @@ export function makeGlove(thumbX, sleeve) {
   // jacket sleeve: tapered, a rolled hem at the wrist end
   if (sleeve) {
     const sg = new THREE.Group(); sg.position.set(sleeve.dx, sleeve.dy, 0.08 + sleeve.len / 2); sg.rotation.x = -0.2; g.add(sg);
-    const cyl = new THREE.CylinderGeometry(0.0395, 0.0355, sleeve.len, 14, 1, true); cyl.rotateX(Math.PI / 2); const sl = new THREE.Mesh(cyl, M.sleeve); sl.material.side = THREE.DoubleSide; sg.add(sl);
-    const hem = new THREE.TorusGeometry(0.0375, 0.0075, 6, 16); add(hem, M.hem, 0, 0, -sleeve.len / 2, sg);
+    const cyl = new THREE.CylinderGeometry(0.0395, 0.0355, sleeve.len, 24, 6, true); cyl.rotateX(Math.PI / 2); const sl = new THREE.Mesh(cyl, M.sleeve); sl.material.side = THREE.DoubleSide; sg.add(sl);
+    const hem = new THREE.TorusGeometry(0.0375, 0.0075, 8, 28); add(hem, M.hem, 0, 0, -sleeve.len / 2, sg);
+    // the sleeve is not a smooth tube: fabric bunches up in a few soft creases towards the wrist, and a webbing cuff strap with a buckle holds it in
+    for (let i = 0; i < 4; i++) { const cr = new THREE.TorusGeometry(0.0378 + i * 0.0004, 0.0022, 6, 28); const m = add(cr, M.hem, 0, 0.001 * (i % 2), -sleeve.len / 2 + 0.014 + i * 0.011, sg); m.scale.set(1, 0.92 + (i % 2) * 0.06, 1); }
+    add(new THREE.TorusGeometry(0.0398, 0.0048, 6, 28), M.strap, 0, 0, -sleeve.len / 2 + 0.07, sg); add(new THREE.BoxGeometry(0.014, 0.0095, 0.012), M.tpu, 0, 0.04, -sleeve.len / 2 + 0.07, sg);
+    for (let i = 0; i < 3; i++) { const fold = add(new THREE.BoxGeometry(0.0016, 0.0016, sleeve.len * 0.5), M.hem, 0.026 * Math.cos(i * 2.1 + 0.5), 0.026 * Math.sin(i * 2.1 + 0.5) + 0.002, sleeve.len * 0.12, sg); fold.rotation.z = i * 2.1 + 0.5; }   // seam lines running down the sleeve
+  }
+  // palm pads and finger seams, and (left hand) a rubber-strapped digital watch on the wrist
+  add(new THREE.BoxGeometry(0.034, 0.003, 0.02), M.pad, 0, -0.0245, 0.004); add(new THREE.BoxGeometry(0.02, 0.003, 0.014), M.pad, thumbX * 0.012, -0.0245, 0.026);
+  for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(0.0012, 0.0012, 0.034), M.stitch, -0.0137 + i * 0.0137, 0.0176, -0.058).rotation.x = -0.28;
+  if (thumbX > 0) {
+    const band = new THREE.CylinderGeometry(0.0345, 0.0345, 0.014, 20); band.rotateX(Math.PI / 2); add(band, M.cuff, 0, -0.002, 0.092);
+    add(new THREE.BoxGeometry(0.03, 0.007, 0.03), M.tpu, 0, 0.0345, 0.092); const face = add(new THREE.BoxGeometry(0.022, 0.0016, 0.021), new THREE.MeshBasicMaterial({ color: 0x6ad37e }), 0, 0.0386, 0.092); face.material.color.multiplyScalar(0.55);
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = false; });
   return g;
