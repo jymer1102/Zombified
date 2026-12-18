@@ -67,11 +67,48 @@ APPLY.runner = (z) => {
   const shoe = mat('runShoe', () => std(0xf4f4f0, 0.5)); for (const m of z.shoeMeshes) m.material = shoe;   // running shoes
 };
 
+/** the CRAWLER: eight limbs. Two arms and two legs are the normal ones (posed on all fours, see zextra.js); these are the other four, two on each side of the ribcage. */
+BUILD.crawler = (z) => {
+  const objs = [], c = z.cos.crawler, skin = z.skin, claw = mat('crawlClaw', () => std(0x2a2218, 0.55, 0.25)); c.limbs = [];
+  for (const row of [0, 1]) for (const s of [-1, 1]) {
+    const mount = new THREE.Group(); mount.position.set(0.2 * s, row ? 0.44 : 0.14, -0.02); z.torso.add(mount); objs.push(mount);
+    const up = new THREE.Group(); mount.add(up); add(cyl(0.034, 0.027, 0.4, 8), skin, up, 0, -0.2, 0); add(sph(0.036, 1, 1, 1), skin, up, 0, -0.4, 0);
+    const low = new THREE.Group(); low.position.set(0, -0.4, 0); up.add(low); add(cyl(0.027, 0.012, 0.46, 8), skin, low, 0, -0.23, 0); add(cyl(0.012, 0.0, 0.11, 6), claw, low, 0, -0.5, 0.015);
+    c.limbs.push({ up, low, side: s, fwd: row ? 0.4 : -0.4 });
+  }
+  return objs;
+};
+APPLY.crawler = (z) => { const torn = mat('crawlRag', () => std(0x4a4640, 0.95)); for (const m of z.shirtMeshes) m.material = torn; };
+
+/** the SEWER zombie: yellow hard hat with a dead head-lamp, an orange hi-vis vest gone brown, rubber waders, slime all over */
+BUILD.sewer = (z) => {
+  const objs = [], hat = mat('sewHat', () => std(0xdcb714, 0.45, 0.1)), vest = mat('sewVest', () => std(0xc9631f, 0.9)), tape = mat('sewTape', () => std(0xcfd2c4, 0.4, 0.3)), slime = mat('sewSlime', () => std(0x58702a, 0.2, 0, { transparent: true, opacity: 0.85 })), lamp = mat('sewLamp', () => basic(0x9a9a82));
+  objs.push(add(sph(0.12, 1, 0.78, 1.08, 12), hat, z.head, 0, 0.2, 0)); objs.push(add(cyl(0.135, 0.135, 0.012, 14), hat, z.head, 0, 0.17, 0.015)); objs.push(add(box(0.2, 0.012, 0.1), hat, z.head, 0, 0.17, 0.13, 0.08, 0, 0));
+  objs.push(add(box(0.02, 0.012, 0.2), hat, z.head, 0, 0.3, 0.0)); objs.push(add(cyl(0.028, 0.03, 0.03, 8), lamp, z.head, 0, 0.22, 0.12, Math.PI / 2, 0, 0));
+  objs.push(add(box(0.46, 0.4, 0.31), vest, z.torso, 0, 0.3, 0)); objs.push(add(box(0.47, 0.035, 0.315), tape, z.torso, 0, 0.18, 0)); objs.push(add(box(0.47, 0.035, 0.315), tape, z.torso, 0, 0.36, 0));
+  for (const s of [-1, 1]) { objs.push(add(box(0.05, 0.3, 0.315), tape, z.torso, 0.12 * s, 0.5, 0, 0.1, 0, 0)); objs.push(add(sph(0.05, 1, 0.55, 1), slime, z.torso, 0.18 * s, 0.57, 0.02)); }
+  objs.push(add(sph(0.06, 1, 0.5, 1), slime, z.torso, -0.06, 0.4, 0.17)); objs.push(add(sph(0.04, 1, 0.5, 1), slime, z.torso, 0.08, 0.24, 0.17));
+  return objs;
+};
+APPLY.sewer = (z) => { const waders = mat('sewWaders', () => std(0x3a4a30, 0.35, 0.05)), dirt = mat('sewShirt', () => std(0x5a5240, 0.95)); for (const m of z.shirtMeshes) m.material = dirt; for (const m of [...z.thighMeshes, ...z.shinMeshes, ...z.pantMeshes]) m.material = waders; };
+
+/** the riot shield: a curved clear polycarbonate panel in a black frame, with a grip on the back that the zombie's left hand is on (see extraPose in zextra.js). Built once, by the Zombie constructor. */
+export function makeRiotShield(torso) {
+  const grp = new THREE.Group(), R = 0.62, A = 0.55, glass = mat('riotPane', () => std(0xa9c9da, 0.08, 0.1, { transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })), black = mat('riotFrame', () => std(0x121416, 0.5, 0.2, { side: THREE.DoubleSide })), scratch = mat('riotScratch', () => basic(0xdfeaf0));
+  const arc = (h, r, thick = false) => { const g = new THREE.CylinderGeometry(r, r, h, 18, 1, true, -A, 2 * A); g.translate(0, 0, -R); return g; };
+  const pane = new THREE.Mesh(arc(0.9, R), glass); pane.castShadow = false; grp.add(pane);
+  for (const y of [-0.46, 0.46]) { const rail = new THREE.Mesh(arc(0.085, R + 0.014), black); rail.position.y = y; rail.castShadow = true; grp.add(rail); const lip = new THREE.Mesh(arc(0.02, R + 0.03), black); lip.position.y = y + (y > 0 ? -0.045 : 0.045); grp.add(lip); }
+  for (const s of [-1, 1]) { const edge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.0, 0.045), black); edge.position.set(s * R * Math.sin(A), 0, R * Math.cos(A) - R); edge.rotation.y = -s * A; edge.castShadow = true; grp.add(edge); }
+  const mid = new THREE.Mesh(arc(0.03, R + 0.012), black); mid.position.y = 0.05; grp.add(mid);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.15, 8), black); grip.position.set(0, -0.02, -0.075); grp.add(grip);
+  for (const y of [-0.1, 0.06]) { const br = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.02, 0.075), black); br.position.set(0, y, -0.035); grp.add(br); }
+  for (const [x, y, w, r] of [[-0.14, 0.18, 0.2, 0.5], [0.1, 0.12, 0.14, -0.7], [0.0, -0.22, 0.24, 0.2], [0.17, -0.12, 0.12, 1.1]]) { const sc = new THREE.Mesh(new THREE.BoxGeometry(w, 0.004, 0.002), scratch); sc.position.set(x, y, 0.004 + (R - Math.sqrt(R * R - x * x)) * -1 + 0.0); sc.position.z = -(R - Math.sqrt(R * R - x * x)) + 0.006; sc.rotation.z = r; grp.add(sc); }
+  grp.position.set(-0.1, 0.3, 0.66); torso.add(grp); grp.visible = false; return grp;
+}
 BUILD.brute = (z) => {
   const objs = [], sk = z.skin;
   for (const s of [-1, 1]) {
     objs.push(add(sph(0.1, 1, 1.15, 1), sk, z.arm[s < 0 ? 0 : 1], 0, -0.04, 0));                      // delts
-    objs.push(add(sph(0.088, 1.1, 0.8, 0.8), sk, z.torso, 0.093 * s, 0.4, 0.105));                    // pecs, bursting out of the torn top
     objs.push(add(sph(0.1, 1.2, 0.7, 1), sk, z.torso, 0.13 * s, 0.575, -0.015));                      // traps
   }
   const torn = std(0x6c6a68, 0.95);
@@ -205,12 +242,14 @@ BUILD.warden = (z) => {
   for (let i = 0; i < 5; i++) { const a = i * 1.2; objs.push(add(box(0.014, 0.075, 0.006), i % 2 ? gold : steel, z.torso, 0.19 + Math.cos(a) * 0.03, -0.1, 0.1 + Math.sin(a) * 0.03, 0, a, 0)); }
   // a shackle chain slung across the chest
   for (let i = 0; i < 9; i++) { const t = i / 8; objs.push(add(tor(0.026, 0.0065, 8), steel, z.torso, -0.2 + t * 0.4, 0.55 - t * 0.4, 0.15 - 0.018 * Math.sin(t * Math.PI), 0, i % 2 ? 0 : Math.PI / 2, 0.8)); }
-  // the stun baton: black, ringed grip, a crackling blue tip
+  // a classic police baton, the straight nightstick: turned black hardwood, a slim grip with a flared collar and a round knob at the butt, a thick rounded shaft, a leather wrist strap
   const bt = new THREE.Group(); z.fore[1].add(bt); objs.push(bt);
-  add(cyl(0.02, 0.02, 0.28, 8), black, bt, 0, -0.36, 0.06, Math.PI / 2, 0, 0); add(cyl(0.028, 0.028, 0.46, 8), black, bt, 0, -0.36, 0.45, Math.PI / 2, 0, 0);
-  for (let i = 0; i < 3; i++) add(cyl(0.024, 0.024, 0.012, 8), steel, bt, 0, -0.36, -0.03 + i * 0.04, Math.PI / 2, 0, 0);
-  const glow = new THREE.MeshStandardMaterial({ color: 0x66aaff, emissive: 0x3a7cff, emissiveIntensity: 2.4, roughness: 0.3 }); z.cos.warden.glow = glow;
-  add(sph(0.034, 1, 1, 1.4), glow, bt, 0, -0.36, 0.7);
+  const prof = [[0.0, 0], [0.022, 0.004], [0.03, 0.018], [0.031, 0.034], [0.022, 0.05], [0.017, 0.07], [0.017, 0.15], [0.02, 0.18], [0.026, 0.205], [0.03, 0.235], [0.031, 0.4], [0.032, 0.52], [0.03, 0.58], [0.022, 0.61], [0.01, 0.625], [0, 0.63]];
+  const nstick = geo('nightstick', () => { const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14); g.rotateX(Math.PI / 2); g.translate(0, 0, -0.1); return g; });
+  const lacquer = mat('nightstickMat', () => std(0x17120f, 0.28, 0.15)); add(nstick, lacquer, bt, 0, -0.36, 0, 0, 0, 0);
+  const leather = mat('batonStrap', () => std(0x3a2414, 0.85));
+  add(tor(0.03, 0.006, 10), leather, bt, 0, -0.36, -0.02, 0, 0, 0); add(tor(0.034, 0.006, 10), steel, bt, 0, -0.36, 0.1, 0, 0, 0);   // wrist strap loop and a ferrule ring
+  add(cyl(0.004, 0.004, 0.16, 5), leather, bt, 0.0, -0.37, -0.1, 0.3, 0, 0);   // the strap hanging from the butt
   return objs;
 };
 APPLY.warden = (z) => {
@@ -304,7 +343,7 @@ APPLY.titan = (z) => { z.spikes.visible = true; };
 export function lookFor(tier, kind, level) {
   if (tier === 'titan') return 'titan';
   if (tier === 'boss') return { 5: 'butcher', 10: 'warden', 15: 'gravedigger', 20: 'reaper' }[level] || 'warden';
-  return { brute: 'brute', runner: 'runner', bloater: 'bomber', leaper: 'leaper', howler: 'howler', spitter: 'spitter' }[kind] || null;
+  return { brute: 'brute', runner: 'runner', bloater: 'bomber', leaper: 'leaper', howler: 'howler', spitter: 'spitter', crawler: 'crawler', sewer: 'sewer' }[kind] || null;
 }
 
 /** call from Zombie.reset(), after the random shirt / pants / skin have been picked */
