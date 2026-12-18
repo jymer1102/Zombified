@@ -7,9 +7,9 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color:
 #hud > div { position: absolute; }
 #darkv, #bloodv, #pulsev, #splats { inset: 0; }
 #darkv { background: radial-gradient(ellipse at center, transparent 35%, #000 110%); opacity: 0; }
-#bloodv { background: radial-gradient(ellipse at center, transparent 45%, rgba(130, 4, 8, 0.95) 120%); opacity: 0; }
+#bloodv { background: radial-gradient(ellipse at center, transparent 42%, rgba(95, 3, 6, 0.55) 80%, rgba(60, 0, 3, 0.96) 125%), radial-gradient(ellipse at 20% 85%, rgba(110, 4, 8, 0.35), transparent 40%), radial-gradient(ellipse at 82% 80%, rgba(110, 4, 8, 0.3), transparent 38%); opacity: 0; }
 #pulsev { background: radial-gradient(ellipse at center, transparent 30%, rgba(255, 20, 20, 0.8) 120%); opacity: 0; }
-.splat { position: absolute; display: none; pointer-events: none; mix-blend-mode: multiply; filter: saturate(1.4); }
+.splat { position: absolute; display: none; pointer-events: none; filter: brightness(1.75) saturate(1.6) contrast(1.1) drop-shadow(0 3px 4px rgba(30, 0, 0, 0.75)); will-change: transform, opacity; }   /* wet blood on the lens: the real blood pictures, brightened, with a soft shadow so it looks thick */
 #crosshair { left: 50%; top: 50%; --gap: 8px; width: 0; height: 0; }
 #crosshair i { position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
 #crosshair .t { width: 2px; height: 10px; left: -1px; top: calc(-10px - var(--gap)); } #crosshair .b { width: 2px; height: 10px; left: -1px; top: var(--gap); }
