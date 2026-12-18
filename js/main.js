@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { buildTextures, buildSprites } from './textures.js';
 import { World } from './world.js';
+import { SY } from './sewer.js';
 import { GameAudio } from './audio.js';
 import { Gore } from './gore.js';
 import { Combat, WEAPONS } from './combat.js';
 import { ZombieManager } from './zombies.js';
+import { BossFx } from './bossfx.js';
 import { Player, GRENADE_MAX } from './player.js';
 import { Hud } from './hud.js';
 import { Post } from './post.js';
@@ -72,8 +74,8 @@ class Game {
     this.audio = new GameAudio(); this.audio.setVolume(this.save.volume ?? 0.8); this.hud = new Hud(); this.hud.camera = this.camera;
     this.time = 0; this.tick = 0; this.level = 1; this.score = 0; this.health = 100; this.kills = 0; this.killsNeeded = quota(1); this.over = false; this.paused = true; this.transition = false; this.state = 'menu';
     this.phase = 'night'; this.cycle = null; this.dayAmt = 0; this.nightFog = 0.014; this.nightMoon = 1.4; this.supplyT = 45; this.saveT = 0;
-    this.flowT = 0; this.flow0 = null; this.flow1 = null;
-    this.player = new Player(this); this.player.sens = this.save.sens ?? 2; this.combat = new Combat(this); this.zombies = new ZombieManager(this);
+    this.flowT = 0; this.flow0 = null; this.flow1 = null; this.flowS = null; this.armor = 0; this.underground = false; this.intro = false;
+    this.player = new Player(this); this.player.sens = this.save.sens ?? 2; this.combat = new Combat(this); this.zombies = new ZombieManager(this); this.bossfx = new BossFx(this);
     this.post = new Post(r, this.scene, this.camera, this.player, this.quality); this.resize(); addEventListener('resize', () => this.resize());
     this.frameTimes = []; this.last = performance.now(); this.menuT = 0;
     this.hud.onSkip = () => this.skipDay();
@@ -122,7 +124,16 @@ class Game {
     this.sky.material.uniforms.uD.value = d; this.sky.material.uniforms.uWarm.value = warm; this.sky.material.uniforms.uSun.value.set(sx, Math.max(0.02, sy), sz); this.sunDir = [sx, sy, sz];
     if (this.world) this.world.dayAmt = d;
     const gr = this.post && this.post.grade; if (gr) gr.uniforms.sat.value = L(0.86, 1.02);
+    if (this.underground) {   // down in the sewer it is always night: no sun or moon, a little cold green ambient, thick damp air
+      this.hemi.color.setHex(0x4a6a58); this.hemi.groundColor.setHex(0x0c100c); this.hemi.intensity = 0.3; this.moon.intensity = 0; this.scene.fog.color.setHex(0x0b110d); this.scene.fog.density = 0.032;
+    }
   }
+  /** called every frame by the player: true while below the street */
+  setUnderground(flag) { if (flag === this.underground) return; this.underground = flag; this.applyDay(this.dayAmt || 0, this.dayWarm || 0, this.dayUp !== false); if (this.world) this.world.dayAmt = this.dayAmt || 0; }
+  /** the dying survivor has said his last words: show the way out */
+  onSurvivorDied() { setTimeout(() => { if (this.state === 'play') this.hud.banner('CLIMB THE LADDER', 3.2, '#c9b890'); }, 2600); setTimeout(() => { if (this.state === 'play') this.hud.popup('PRESS E AT THE LADDER TO PUSH THE COVER OPEN', '#c9b890'); }, 4200); }
+  onEnterSewer() { this.hud.popup('THE SEWERS', '#9fb090'); }
+  onLeaveSewer() { if (this.intro) { this.intro = false; this.hud.banner(waveTitle(this.level), 3, '#c01818'); } }
   /** the day timeline: sunrise (0 - 7 s), full daylight, sunset (last 7 s) */
   dayStep(t) { const rise = sstep(0, 7, t), set = 1 - sstep(DAY_SECONDS - 7, DAY_SECONDS, t), d = Math.min(rise, set), up = t < DAY_SECONDS / 2; return { d, warm: Math.sin(Math.PI * clamp(d / 0.7, 0, 1)) * 0.95, up }; }
 
@@ -148,10 +159,13 @@ class Game {
     const P = this.player, camp = this.campaign;
     if (mode === 'new' || !camp) { this.score = 0; P.restore({ owned: { knife: true }, ammo: {}, grenades: 2 }); }
     else { this.score = camp.money || 0; P.restore(camp.loadout || { owned: { knife: true }, ammo: {}, grenades: 2 }); }
-    const got = P.grantForLevel(level); P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, Math.PI); P.updateCamera(0.0001);
+    const got = P.grantForLevel(level); this.hud.armor(this.armor); this.underground = false;
+    if (level === 1 && this.world.survivor) { P.reset(2.4, SY, -43.6, 0.8); this.intro = true; this.setUnderground(true); }   // the game starts in the sewer, with the dying survivor
+    else { this.intro = false; P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, Math.PI); this.setUnderground(false); }
+    P.updateCamera(0.0001);
     this.world.refreshStores(level, P.owned); this.world.refreshDrops(level, P.owned); this.supplyT = 45;
     this.saveCampaign(level);   // checkpoint: dying (or quitting) in this level brings you back here with this money and loadout
-    this.flow0 = this.flow1 = null; this.flowT = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden'); document.body.classList.add('in-game');
+    this.flow0 = this.flow1 = this.flowS = null; this.flowT = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden'); document.body.classList.add('in-game');
     this.hud.banner(waveTitle(level), 3, '#c01818'); this.hud.health(this.health, 100);
     if (got.length) setTimeout(() => this.hud.popup('NEW WEAPON: ' + GUN_LABEL[got[got.length - 1]], '#ffd24a'), 1600);
     track('level_start', { level }); await frame(); this.lock();
@@ -180,8 +194,18 @@ class Game {
     this.saveCampaign(this.level); track('level_start', { level: this.level });
   }
   onBossSpawn() { this.supplyT = 40; if (isTitanLevel(this.level)) this.hud.popup('SUPPLY DROPS INCOMING EVERY 45 SECONDS', '#ffd24a'); }
-  hurtPlayer(dmg, x, z, fall) {
+  /** blood on the soles: anything that walks through a puddle leaves prints (see Gore.foot) */
+  updateFootprints(dt) {
+    const P = this.player, G = this.gore; if (!G || !G.foot) return;
+    if (this.state === 'play' && P.floor >= 0 && !P.ladder) G.foot(P, P.x, P.y, P.z, P.grounded, false, dt);
+    for (const z of this.zombies.list) { if (!z.alive || z.floor !== 0 || z.state === 'emerge' || z.underground) continue; G.foot(z, z.p.x, z.p.y, z.p.z, z.p.y < 0.06 && z.walkT > 0.4, true, dt); }
+  }
+  hurtPlayer(dmg, x, z, fall, bypass = false) {
     if (this.over || this.transition || this.state !== 'play' || dmg <= 0) return;
+    if (this.armor > 0 && !bypass) {   // the vest takes the hit first
+      const a = Math.min(this.armor, dmg); this.armor -= a; dmg -= a; this.hud.armor(this.armor); this.audio.play('clank', { vol: 0.5, rate: 1.3, jitter: true }); this.shake(0.2, 0.1);
+      if (this.armor <= 0) this.hud.popup('ARMOR DESTROYED', '#ff8a50'); if (dmg <= 0.01) return;
+    }
     this.health -= dmg; this.shake(0.25, 0.15); this.hud.hurt(1); this.hud.splat(dmg >= 25 ? 3 : 1); this.hud.health(this.health, 100); this.audio.play('flesh', { vol: 0.9, rate: 0.7, jitter: false });
     if (this.health <= 0) this.die();
   }
@@ -244,7 +268,9 @@ class Game {
   // ---------------- frame ----------------
   updateFlow(dt) {
     this.flowT -= dt; if (this.flowT > 0) return; this.flowT = 0.35; const nav = this.world.nav, P = this.player;
-    if (P.floor === 0) { this.flow0 = nav.bfs(nav.bz, nav.freeNear(nav.bz, P.x, P.z)); this.flow1 = null; } else { this.flow1 = nav.bfs(nav.b1, nav.freeNear(nav.b1, P.x, P.z)); this.flow0 = null; }
+    if (P.floor === 0) { this.flow0 = nav.bfs(nav.bz, nav.freeNear(nav.bz, P.x, P.z)); this.flow1 = null; this.flowS = null; }
+    else if (P.floor < 0) { this.flowS = nav.bfs(nav.bS, nav.freeNear(nav.bS, P.x, P.z)); this.flow0 = this.flow1 = null; }   // you are in the sewer: the zombies down there follow this
+    else { this.flow1 = nav.bfs(nav.b1, nav.freeNear(nav.b1, P.x, P.z)); this.flow0 = null; this.flowS = null; }
   }
   updateHud(dt) {
     const P = this.player, W = WEAPONS[P.cur], h = this.hud;
@@ -268,7 +294,7 @@ class Game {
           if (this.cycle.t >= DAY_SECONDS) this.startNight();
         }
         if (this.tick % 120 === 0) this.world.refreshStores(this.level, P.owned);   // keeps the store plaques in line with your ammo
-        P.update(dt); this.world.update(dt, this.time, this.camera, { x: P.x, y: P.y + 1, z: P.z }); this.updateFlow(dt); this.zombies.update(dt); this.combat.update(dt); this.gore.update(dt, this.camera);
+        P.update(dt); this.world.update(dt, this.time, this.camera, { x: P.x, y: P.y + 1, z: P.z }); this.updateFlow(dt); this.zombies.update(dt); this.bossfx.update(dt); this.updateFootprints(dt); this.combat.update(dt); this.gore.update(dt, this.camera);
         if (this.zombies.boss && isTitanLevel(this.level) && !this.over) { this.supplyT -= dt; if (this.supplyT <= 0) { this.supplyT = 45; this.world.refreshDrops(this.level, P.owned); this.hud.popup('SUPPLY DROP', '#ffd24a'); } }   // the titan fight would be unwinnable without ammo
         this.updateHud(dt);
         if (this.dayAmt > 0.02 && this.sunDir) this.moon.position.set(P.x + this.sunDir[0] * 60, Math.max(8, this.sunDir[1] * 60), P.z + this.sunDir[2] * 60); else this.moon.position.set(P.x - 30, 50, P.z - 22);
