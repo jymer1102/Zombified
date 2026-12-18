@@ -12,6 +12,8 @@ public class ZombieSpawner : MonoBehaviour
     [Header("Tier Spawn Weights (README level design)")]
     public float strongSpawnChance = 0.28f;
     public int strongUnlockLevel = 3;
+    public float crawlerSpawnChance = 0.2f;     // the eight-limbed crawler
+    public int crawlerUnlockLevel = 2;          // (a little earlier than the strong ones)
     public int bossLevel = 5;
     public float minSpawnDistance = 24f;
 
@@ -24,6 +26,7 @@ public class ZombieSpawner : MonoBehaviour
     {
         var gm = GameManager.Instance;
         if (gm == null || gm.isGameOver || ObjectPooler.Instance == null) return;
+        if (SewerIntro.Active) return;   // nothing spawns while you are still down in the sewer with the survivor
         if (player == null) { var p = GameObject.FindGameObjectWithTag("Player"); if (p != null) player = p.transform; else return; }
 
         int level = gm.currentLevel;
@@ -47,6 +50,7 @@ public class ZombieSpawner : MonoBehaviour
     ZombieHealth.ZombieTier ChooseTier(int level)
     {
         if (level >= strongUnlockLevel && Random.value < strongSpawnChance) return ZombieHealth.ZombieTier.Strong;
+        if (level >= crawlerUnlockLevel && Random.value < crawlerSpawnChance) return ZombieHealth.ZombieTier.Crawler;
         return ZombieHealth.ZombieTier.Regular;
     }
 
