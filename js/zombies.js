@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { rand, pick, clamp, lerp, smooth as smoothstep, TAU, DEG } from './util.js';
 import { rayBox, FH } from './world.js';
 import * as ZM from './zmodel.js';
-import { lookFor, applyLook, tickLook } from './zcostume.js';
+import { lookFor, applyLook, tickLook, makeRiotShield } from './zcostume.js';
+import { installZombieExtras } from './zextra.js';
 import { bossName, bossHp, isBossLevel, isTitanLevel, KNIFE_FROM, SHIELD_FROM, MAX_LEVEL, VARIANTS, MUTATION_HINTS, newVariants, spawnMix, aliveCap } from './config.js';
 
 const TIERS = {
@@ -23,6 +24,8 @@ const KINDS = {
   leaper: { hp: 0.8, speed: 1.0, dmg: 1, scale: [0.96, 1.04, 0.96], tint: [1.05, 0.6, 0.5], eye: 0xff8a00 },
   howler: { hp: 0.9, speed: 0.9, dmg: 0.8, scale: [1.04, 1.1, 1.04], tint: [0.8, 0.72, 1.05], eye: 0xd45cff },
   spitter: { hp: 0.8, speed: 0.85, dmg: 0.7, scale: [0.98, 1.0, 0.98], tint: [0.66, 1.05, 0.5], eye: 0x7dff3c },
+  crawler: { hp: 0.7, speed: 1.28, dmg: 0.85, scale: [1, 1, 1], tint: [0.82, 0.78, 0.7], eye: 0xffe14a },   // eight limbs, low to the ground, a little faster than a walker
+  sewer: { hp: 1.05, speed: 1, dmg: 1, scale: [1.0, 1.0, 1.0], tint: [0.66, 0.86, 0.62], eye: 0xb8ff40 },    // lives in the sewers: hard hat, hi-vis vest, slimed skin
 };
 const ENRAGE_EYE = 0xff7a00, RAGE_SPEED = 1.4;
 // crawl-out keyframes: [k, height (x scale), torso, head, R arm, R arm z, L arm, L arm z, R forearm, L forearm, R thigh, R shin, L thigh, L shin]
@@ -41,7 +44,8 @@ const EMERGE_KF = [
   [0.90, -0.12, 0.55, -0.1, -1.3, 0.15, -1.3, -0.15, -0.3, -0.3, -0.7, 0.6, -0.4, 0.4],
   [1.00, 0.0, 0.3, 0.1, -1.36, 0.14, -1.36, -0.14, -0.38, -0.25, 0, 0, 0, 0],
 ];
-const SPECIAL_STATES = ['leapwind', 'leap', 'howl', 'spit', 'recover'];
+const SPECIAL_STATES = ['leapwind', 'leap', 'howl', 'spit', 'recover', 'ladder', 'bthrow', 'bnet', 'bcloud', 'bdig', 'bunder', 'bpop'];
+const NOFLINCH = ['ladder', 'bunder', 'bdig', 'bpop'];   // (climbing a ladder or digging: a hit does not knock it out of it)
 const MAX_ALIVE_OF = { bloater: 3, leaper: 3, howler: 2, spitter: 2 };   // so one kind can not fill the whole wave
 // Hit boxes are attached to the animated skeleton (head, torso, every arm and leg segment), in the local space of each bone, so they follow the model exactly
 // whether it is walking, leaning into an attack or lying on the ground. Zone names match the weapon table.
@@ -110,8 +114,8 @@ export class Zombie {
     // mutations (later levels): a knife in the right hand, a riot shield strapped in front of the chest
     this.knifeMesh = new THREE.Group(); { const hd = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.035), S.grip), gd = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.09), S.steel), bl = new THREE.Mesh(S.bladeBody, S.steel), tip = new THREE.Mesh(S.bladeTip, S.steel); hd.position.y = -0.4; gd.position.y = -0.46; bl.position.y = -0.56; tip.position.y = -0.695; for (const m of [hd, gd, bl, tip]) { m.castShadow = true; this.knifeMesh.add(m); } }
     this.fore[1].add(this.knifeMesh); this.knifeMesh.visible = false;
-    this.shieldMesh = new THREE.Group(); { const pl = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.82, 0.045), S.riot), wn = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.05), S.riotGlass), bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.04, 0.06), S.steel); wn.position.y = 0.22; bar.position.y = -0.2; for (const m of [pl, wn, bar]) { m.castShadow = true; this.shieldMesh.add(m); } this.shieldMesh.position.set(-0.1, 0.24, 0.3); this.torso.add(this.shieldMesh); this.shieldMesh.visible = false; }
-    this.parts = [bone(this.head, 'head', [0, 0.13, 0.01], [0.16, 0.16, 0.16]), bone(this.torso, 'torso', [0, 0.29, 0], [0.25, 0.32, 0.16]), bone(this.pelvis, 'torso', [0, 0, 0], [0.19, 0.13, 0.13]), bone(this.torso, 'shield', [-0.1, 0.24, 0.3], [0.31, 0.42, 0.04])];
+    this.shieldMesh = makeRiotShield(this.torso);   // (curved clear panel in a frame, held out in front: zcostume.js)
+    this.parts = [bone(this.head, 'head', [0, 0.13, 0.01], [0.16, 0.16, 0.16]), bone(this.torso, 'torso', [0, 0.29, 0], [0.25, 0.32, 0.16]), bone(this.pelvis, 'torso', [0, 0, 0], [0.19, 0.13, 0.13]), bone(this.torso, 'shield', [-0.1, 0.3, 0.64], [0.32, 0.46, 0.06])];
     for (let i = 0; i < 2; i++) this.parts.push(bone(this.arm[i], 'arm', [0, -0.16, 0], [0.085, 0.18, 0.085]), bone(this.fore[i], 'arm', [0, -0.2, 0], [0.075, 0.24, 0.075]), bone(this.thigh[i], 'leg', [0, -0.22, 0], [0.105, 0.24, 0.105]), bone(this.shin[i], 'leg', [0, -0.24, 0.02], [0.09, 0.27, 0.13]));
     this.inv = this.parts.map(() => new THREE.Matrix4()); this.invTick = -1;
     game.scene.add(this.group); this.group.visible = false; this.state = 'gone'; this.p = { x: 0, y: 0, z: 0 };
@@ -146,7 +150,7 @@ export class Zombie {
     this.hair.visible = !(tier === 'boss' || tier === 'titan') && Math.random() < 0.6; this.hair.material = this.S.hairMat[Math.floor(rand(0, 4))]; this.ribs.visible = Math.random() < 0.55 || tier === 'boss' || tier === 'titan'; this.spikes.visible = tier === 'boss' || tier === 'titan';
     for (const st of this.strips) st.visible = Math.random() < 0.7; this.jaw.position.y = -(Math.random() < 0.3 ? 0.035 : 0);
     applyLook(this, lookFor(tier, this.kind, lv)); this.fused = false; if (this.look === 'reaper') this.reach = 3.7; else if (this.look === 'gravedigger') this.reach = 3.3;   // costume: runner shorts, brute muscles, the Butcher's cleaver... (zcostume.js)
-    this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
+    this.initExtra(); this.phase = rand(0, 10); this.walkT = 0; this.attackT = 0; this.flinch = 0; this.flinchSide = 1; this.flinchStun = 0; this.flinchImmune = 0;
     this.senseT = rand(0, 0.15); this.sensed = false; this.groanT = rand(2, 6); this.atkCd = 0.5; this.winding = false; this.windT = 0; this.lost = 0; this.invT = 0; this.last = { x, z };
     this.emerge = 0; this.emergeT = 0; this.deadT = 0; this.fall = 0; this.fallDir = 1; this.bleedT = 0; this.wander = { x, z }; this.noiseT = 0; this.path = { x: 0, z: 0 };
     this.group.visible = true; this.syncTransform();
@@ -182,7 +186,7 @@ export class Zombie {
     g.hud.damageNumber(h.point, h.damage, h.zone === 'head');
     this.aggro();
     if (killed) this.die(h);
-    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.big && h.damage < 140) && !(this.tier === 'titan') && this.state !== 'attack' && this.state !== 'emerge' && this.state !== 'leap') { if (SPECIAL_STATES.includes(this.state)) { this.abCd = Math.max(this.abCd, 2.5); this.eyeMat.color.setHex(this.rage > 0 ? ENRAGE_EYE : this.eyeBase); } this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }   // a hit interrupts a leap wind-up, a howl or a spit
+    else { this.flinch = 1; this.flinchSide = Math.sign(h.dir.x * Math.cos(this.yaw) - h.dir.z * Math.sin(this.yaw)) || 1; if (h.damage >= 20 && this.flinchImmune <= 0 && !(this.big && h.damage < 140) && !(this.tier === 'titan') && this.state !== 'attack' && this.state !== 'emerge' && this.state !== 'leap' && !NOFLINCH.includes(this.state)) { if (SPECIAL_STATES.includes(this.state)) { this.abCd = Math.max(this.abCd, 2.5); this.eyeMat.color.setHex(this.rage > 0 ? ENRAGE_EYE : this.eyeBase); } this.state = 'flinch'; this.flinchStun = 0.32; this.flinchImmune = 1.2; } }   // a hit interrupts a leap wind-up, a howl or a spit
     return killed;
   }
   aggro() { if (!this.alive || this.state === 'emerge') return; if (this.state !== 'attack' && this.state !== 'flinch' && !SPECIAL_STATES.includes(this.state)) this.state = 'chase'; this.lost = 0; }
@@ -246,7 +250,7 @@ export class Zombie {
     // rage (a howler's scream, or a brute that is nearly dead): faster, orange eyes
     if (this.kind === 'brute' && !this.enraged && this.hp <= this.maxhp * 0.5) { this.enraged = true; this.rage = 1e9; this.eyeMat.color.setHex(ENRAGE_EYE); g.audio.play('roar', { vol: 0.6, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: 1.25 }); }
     if (this.rage > 0) { this.rage -= dt; if (this.rage <= 0) this.eyeMat.color.setHex(this.eyeBase); }
-    this.speed = this.baseSpeed * (this.rage > 0 ? RAGE_SPEED : 1);
+    this.speed = this.baseSpeed * (this.rage > 0 ? RAGE_SPEED : 1) * (this.crawling ? 0.65 : 1);
     if (this.senseT <= 0) { this.senseT = 0.14; this.sensed = this.senses(); if (this.sensed) { this.lk = this.lk || {}; this.lk.x = P.x; this.lk.z = P.z; } }
     if (this.groanT <= 0 && ['chase', 'patrol', 'investigate', 'rip', 'grab'].includes(this.state)) { this.groanT = rand(5.5, 12); g.audio.play('groan', { vol: 0.75, pos: { x: this.p.x, y: 1.6, z: this.p.z }, rate: this.tier === 'titan' ? 0.4 : this.tier === 'boss' ? 0.65 : rand(0.85, 1.15) }); }
 
@@ -268,9 +272,12 @@ export class Zombie {
       case 'recover': this.stateT -= dt; if (this.stateT <= 0) this.state = 'chase'; break;
       case 'howl': this.updateHowl(dt); break;
       case 'spit': this.updateSpit(dt); break;
+      case 'bthrow': this.updateBThrow(dt); break; case 'bnet': this.updateBNet(dt); break; case 'bcloud': this.updateBCloud(dt); break;
+      case 'bdig': this.updateBDig(dt); break; case 'bunder': this.updateBUnder(dt); break; case 'bpop': this.updateBPop(dt); break;
+      case 'ladder': this.updateLadder(dt); break;
     }
     // collisions, separation, floor
-    if (!this.climb) { if (this.tier === 'titan') g.world.resolve(this.p, 1.0, this.p.y, 3.0, 1.7, true); else g.world.resolve(this.p, Math.min(0.38 * this.sc, 0.4), this.p.y, 1.9 * this.sc, 0.38, !!this.carClimb); }   // the titan steps over props and ignores cars (it bumps them instead)
+    if (!this.climb && this.state !== 'bunder' && this.state !== 'ladder') { if (this.tier === 'titan') g.world.resolve(this.p, 1.0, this.p.y, 3.0, 1.7, true); else g.world.resolve(this.p, Math.min(0.38 * this.sc, 0.4), this.p.y, (this.crawling ? 0.95 : 1.9) * this.sc, 0.38, !!this.carClimb); }   // (a boss on its hands and knees fits under the lintel of a door)   // the titan steps over props and ignores cars (it bumps them instead)
     if (this.tier === 'titan') this.bumpCars();
     this.p.x = clamp(this.p.x, -47, 47); this.p.z = clamp(this.p.z, -47, 47);
     this.bleedT -= dt; if (this.hp < this.maxhp * 0.55 && this.walkT > 0.3 && this.bleedT <= 0) { this.bleedT = rand(0.6, 1.1); g.gore.splat({ x: this.p.x, y: this.p.y, z: this.p.z }, { x: 0, y: 1, z: 0 }, rand(0.15, 0.35), true); }
@@ -415,6 +422,7 @@ export class Zombie {
     const stealthy = P.stance > 0 && !P.lampOn, tracking = !this.sensed && !stealthy && this.lost < 14 && Math.hypot(P.x - this.p.x, P.z - this.p.z) < 45;
     if (tracking) this.lk = { x: P.x, z: P.z };
     const tx = this.sensed || tracking ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed || tracking ? P.z : (this.lk ? this.lk.z : P.z);
+    if (this.tier === 'boss' && this.hunker(dt)) return;   // a small boss crawls through the door after you
     this.chaseTo(tx, tz, this.speed, dt, true);
     const d = Math.hypot(P.x - this.p.x, P.z - this.p.z);
     if (this.kind === 'bloater') {   // the BOMBER: it does not attack, it blows itself up within 3 feet of you
@@ -575,6 +583,7 @@ export class Zombie {
   // ---------- special abilities of the variants ----------
   /** called from updateChase when the ability is ready: returns true if an ability started */
   ability(d) {
+    if (this.tier === 'boss') return this.bossAbility(d);   // the boss specials (zextra.js)
     const g = this.g, P = g.player, w = g.world, k = this.kind; if (k !== 'leaper' && k !== 'howler' && k !== 'spitter') return false;
     if (!this.sensed || this.floor !== P.floor || this.p.y > 0.3 || this.carClimb) return false;
     if (k === 'leaper') {   // crouch (the eyes flash: your cue to move), then lunge in a straight line at where you WERE
@@ -628,7 +637,7 @@ export class ZombieManager {
   }
   /** (also called when the graphics preset changes) */
   growPool() { while (this.list.length < this.g.quality.maxZombies) this.list.push(new Zombie(this.g)); }
-  get aliveCount() { let n = 0; for (const z of this.list) if (z.alive) n++; return n; }
+  get aliveCount() { let n = 0; for (const z of this.list) if (z.alive && !z.resident) n++; return n; }   // (zombies that live in the sewer do not count towards the wave)
   rayAll(ox, oy, oz, dx, dy, dz, maxT, out) {
     for (const z of this.list) { if (!z.alive) continue; const h = z.rayHit(ox, oy, oz, dx, dy, dz, maxT); if (h) out.push({ t: h.t, zombie: z, zone: h.zone }); }
   }
@@ -640,7 +649,7 @@ export class ZombieManager {
     // simple separation
     for (let i = 0; i < this.list.length; i++) { const a = this.list[i]; if (!a.alive) continue; for (let j = i + 1; j < this.list.length; j++) { const b = this.list[j]; if (!b.alive || a.floor !== b.floor) continue; const dx = b.p.x - a.p.x, dz = b.p.z - a.p.z, d2 = dx * dx + dz * dz; if (d2 < 0.49 && d2 > 1e-6) { const d = Math.sqrt(d2), k = (0.7 - d) * 0.5 / d; a.p.x -= dx * k; a.p.z -= dz * k; b.p.x += dx * k; b.p.z += dz * k; } } }
   }
-  reset() { for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.bossStarted = false; this.bossT = -1; this.spawnT = 2; this.introFor = -1; this.introQ = []; this.clearSpits(); }
+  reset() { const g = this.g; for (const z of this.list) { z.state = 'gone'; z.group.visible = false; } this.boss = false; this.bossStarted = false; this.bossT = -1; this.spawnT = 2; this.introFor = -1; this.introQ = []; this.clearSpits(); if (g.bossfx) g.bossfx.clear(); this.spawnResidents(); }
   countKind(k) { let n = 0; for (const z of this.list) if (z.alive && z.kind === k) n++; return n; }
   /** which variant spawns next: the unlocked ones by weight (spawnMix), but never more than a few of the nasty ones alive at once */
   pickKind(lvl) {
@@ -657,7 +666,7 @@ export class ZombieManager {
   }
   spawner(dt) {
     const g = this.g, lvl = g.level, maxAlive = Math.min(aliveCap(lvl), g.quality.maxAlive), alive = this.aliveCount;
-    if (g.phase !== 'night') return;
+    if (g.phase !== 'night' || g.intro) return;   // (nothing spawns while you are still down in the sewer with the survivor)
     // every 5th wave: once the quota is dead the boss comes, announced by a message and a far-off roar (wave 25: The Unforsaken)
     if (isBossLevel(lvl) && this.bossStarted) {
       if (!this.boss) { this.bossT -= dt; if (this.bossT <= 0) { if (this.spawn(isTitanLevel(lvl) ? 'titan' : 'boss')) { this.boss = true; g.onBossSpawn && g.onBossSpawn(); } else this.bossT = 0.5; } }
@@ -717,6 +726,7 @@ export class ZombieManager {
   // Some zombies come out of the ground in the middle of the map (the plaza and the streets around it), the rest at the outer edge: that share grows from 35 % to 50 % over the campaign.
   spawn(tier, ret = false, kind = 'walker') {
     const g = this.g, w = g.world, pts = w.spawn, P = g.player; if (!pts.length) return false;
+    if (kind === 'sewer' && w.manholes.length && tier === 'regular') { const r = this.spawnFromManhole(ret); if (r) return r; kind = 'walker'; }   // sewer zombies come up out of the manholes
     let z = this.list.find((q) => q.state === 'gone');
     if (!z) { for (const q of this.list) if (q.state === 'dead' && q.deadT > 1.5 && (!z || q.deadT > z.deadT)) z = q; }   // no free slot: recycle the oldest corpse
     if (!z) return false;
@@ -732,3 +742,5 @@ export class ZombieManager {
     z.reset(tier, best.x, best.z, kind); z.yaw = Math.atan2(P.x - best.x, P.z - best.z); z.beginEmerge(); return ret ? z : true;
   }
 }
+
+installZombieExtras(Zombie, ZombieManager);
