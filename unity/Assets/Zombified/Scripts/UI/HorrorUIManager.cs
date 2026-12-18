@@ -24,6 +24,7 @@ public class HorrorUIManager : MonoBehaviour
     public RectTransform splatContainer;
 
     float flash, persistent, darkAlpha;
+    int armorShown, lastHp = 100, lastMaxHp = 100;
     readonly List<Image> splats = new List<Image>(); readonly List<float> splatT = new List<float>();
     Sprite[] splatSprites;
     Coroutine bannerRoutine;
@@ -62,11 +63,15 @@ public class HorrorUIManager : MonoBehaviour
         persistent = playerHealthPercent < 0.5f ? Mathf.Lerp(0.55f, 0f, playerHealthPercent / 0.5f) : 0f;
     }
 
+    /// <summary>Shows the body armor next to the health number ("100  +50").</summary>
+    public void SetArmor(int armor) { armorShown = Mathf.Max(0, armor); UpdateHealthText(lastHp, lastMaxHp); }
+
     public void UpdateHealthText(int currentHealth, int maxHealth)
     {
+        lastHp = currentHealth; lastMaxHp = maxHealth;
         if (healthDisplayLabel != null)
         {
-            healthDisplayLabel.text = Mathf.Max(0, currentHealth).ToString();
+            healthDisplayLabel.text = Mathf.Max(0, currentHealth).ToString() + (armorShown > 0 ? "  +" + armorShown : "");
             float p = maxHealth > 0 ? (float)currentHealth / maxHealth : 0f;
             healthDisplayLabel.color = Color.Lerp(new Color(0.9f, 0.1f, 0.1f), UIFactory.Bone, Mathf.Clamp01((p - 0.3f) / 0.7f));
         }
