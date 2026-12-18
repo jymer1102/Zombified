@@ -32,7 +32,8 @@ Waves are about skill, not numbers: a wave never has more than 25 zombies (10 on
 - **Wave 11**: *bombers* (dynamite strapped to the chest and back: they blow up within 3 feet of you, or when shot: kill them from far away, or use one as a bomb) and zombies with knives.
 - **Wave 16**: *leapers* (the eyes flash when they crouch: move, then punish them while they are sprawled) and zombies with riot shields.
 - **Wave 21**: *spitters* (slow acid balls: keep moving or take cover).
-- **Wave 25**: *howlers* (their scream enrages the horde: kill them first), together with the last boss.
+- **Wave 23**: *howlers* (their scream enrages the horde: kill them first). **Wave 25** is the last boss.
+- **Wave 3**: *crawlers* (eight limbs, low to the ground, a little faster). **Wave 4**: *sewer zombies* (hard hat and hi-vis vest; they climb out of the manholes).
 
 Zombies climb over crates, barriers and low boxes (and parked cars); bosses climb over crates and barriers too. Some of them come out of the ground in the middle of the map, not only at its edges. The eye colour tells the kind in the dark.
 
@@ -57,3 +58,12 @@ Copy `build/three.module.js` and the `examples/jsm/` folder of `three@0.169.0` i
 
 ## Status
 Written without a browser or Unity Editor available. The browser game's logic was smoke-tested headlessly (waves 1-5, AI, ballistics, gore, navigation); rendering and the Unity project have not been seen running, so expect small fixes on first run.
+
+## The sewers, the bosses' special attacks, and other new things
+
+- **You start in the sewer.** A dying survivor lies in the chamber (press **E** next to him). Afterwards climb the ladder: press **E** to push the heavy manhole cover open (it scrapes and strains, three tries), **E** again to climb. Nothing spawns until you are on the street.
+- **Manholes** (11 of them, also in the street) open with **E** and lead down a ladder to the tunnels under the streets. Sewer zombies live down there and climb out of the manholes (and follow you down or up the ladders). A few supplies are lying around in the tunnels.
+- **Storm drains** along the kerbs: blood that runs along the ground finds them. Blood on stairs and edges drips and runs down, and anything that walks through a puddle (you, the zombies) leaves bloody footprints.
+- **Boss special attacks**: the Butcher throws a rebounding cleaver, the Warden throws a net (you can not move for 3 s), the Gravedigger tunnels and comes up 10 feet behind you, the Reaper breathes a black death cloud (10 damage a second for 3 s). The small bosses crawl through a door after you when you hide in a building.
+- **Store** (opens at wave 15): sniper $5,000, RPG $9,000, minigun $14,000 (everything can be bought before wave 25), **body armor** $3,500 (+50 protection, soaks damage before your health) and a **health refill** $250.
+- Barrels are always at least 9 m apart (their blast is 7 m) so one shot can not set off a chain, nothing is placed on top of anything else, and the only lights in the street are on lamp posts, cars or buildings.
