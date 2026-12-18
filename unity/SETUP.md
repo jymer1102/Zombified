@@ -47,3 +47,11 @@ WASD move | Shift sprint (stamina) | Ctrl crouch (stealth) | LMB fire | RMB aim 
 * Characters and weapons are primitive-built placeholders. For AAA looks, import real models: weapons via `Resources/Zombified/Models/` (see README there); zombies by replacing the meshes under `Model` in `ZombieFactory.cs` and keeping the pivots/hitboxes.
 * Ladders are not implemented (stairs are). No animation clips (animation is procedural).
 * Exposure assumes a night scene; use `[` `]` to adjust brightness if too dark/bright.
+
+## What is new in this version (see also the web version README)
+
+- The game now **starts in a sewer chamber** (level 1) next to a dying survivor (press E). Climb the ladder and push the manhole cover open (E) to get out: `World/SewerIntro.cs`.
+- The boss uses four **special attacks** (rebounding cleaver, net that roots you for 3 s, tunnelling to 10 feet behind you, death cloud 10 damage/s for 3 s) and **crawls through doors** after you: `AI/BossSpecials.cs`.
+- New **crawler** zombie (eight limbs, from level 2), body armor (+50) and a $250 health refill at the supply station (`Interaction/StorePurchaseWall.cs`), explosive barrels at least 9 m apart, no more floating light above the bus, props never overlap.
+- Not in this version (it only has 5 levels, three weapons and one boss): howlers at wave 23, the full sewer tunnel network with sewer zombies, storm drains and bloody footprints, and the other named bosses as separate fights. These exist in the web version.
+- Nothing here could be compiled or run on my side (no Unity editor): please open the project once and tell me about any compile error in the Console.
