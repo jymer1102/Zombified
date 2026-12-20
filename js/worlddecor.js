@@ -136,6 +136,9 @@ export function installDecor(World) {
     addDecal(key, x, y, z, n, w, h, roll = 0, yaw = null, B = this.curB) {
       // (the wall normals the building code passes around, NRM / WALL_NRM, only have x and z: a missing y used to turn the whole decal into NaN, which is why the graffiti, hand prints and claw marks outside never showed up)
       const nx = n.x || 0, ny = n.y || 0, nz = n.z || 0;
+      if (Math.abs(ny) < 0.3) {   // on a wall: it has to lie flat on solid wall over its whole area, or it is shrunk / left out (no more pictures hanging half off a wall)
+        const f = this.fitOnWall({ x, y, z }, { x: nx, z: nz }, w, h, roll); if (f === 0) return; w *= f; h *= f;
+      } else if (ny > 0.85 && key.startsWith('blood') && !key.startsWith('blood_hand') && w * h > 0.06) this.bloodSpots.push({ x, y, z, r: Math.max(w, h) * 0.3 });   // blood on the ground: stepping in it leaves footprints (Gore.wetAt)
       const g = new THREE.PlaneGeometry(w, h); if (roll) g.rotateZ(roll);
       if (ny > 0.85) { g.rotateX(-Math.PI / 2); g.rotateY(yaw === null ? this.drng.range(0, TAU) : yaw); } else if (ny < -0.85) g.rotateX(Math.PI / 2); else g.rotateY(Math.atan2(nx, nz));
       const o = 0.014 + ((this.decalN = ((this.decalN || 0) + 1) % 8)) * 0.0007;
