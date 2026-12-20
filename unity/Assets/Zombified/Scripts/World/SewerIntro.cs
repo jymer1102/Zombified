@@ -19,7 +19,7 @@ public class SewerIntro : MonoBehaviour
 
     GameObject player; PlayerMovement pm; CharacterController cc; Transform cam;
     Transform cover, survivor, head, torso; GameObject hole;
-    bool coverOpen, coverBusy, talked, dead, climbing;
+    bool coverOpen, talked, dead, climbing;
     Text subtitle; Image fade;
     float breathT;
 
@@ -126,7 +126,9 @@ public class SewerIntro : MonoBehaviour
     {
         var holeMesh = ProceduralMesh.MakeMesh("ManholeHole", transform, ProceduralMesh.Cylinder, ManholePos + Vector3.up * 0.012f, new Vector3(0.84f, 0.004f, 0.84f), ZMaterials.Get(ZMaterials.Rubber)); hole = holeMesh;
         ProceduralMesh.MakeMesh("ManholeRim", transform, ProceduralMesh.Cylinder, ManholePos + Vector3.up * 0.008f, new Vector3(1.05f, 0.004f, 1.05f), ZMaterials.Get(ZMaterials.Metal));
-        var c = ProceduralMesh.MakeMesh("ManholeCover", transform, ProceduralMesh.Cylinder, ManholePos + Vector3.up * 0.04f, new Vector3(0.92f, 0.035f, 0.92f), ZMaterials.Get(ZMaterials.Metal)); cover = c.transform;
+        var coverMat = new Material(ZMaterials.Get(ZMaterials.Metal)); var tex = Resources.Load<Texture2D>("Zombified/Textures/manhole_cover");   // (your manhole cover picture)
+        if (tex != null) { coverMat.mainTexture = tex; if (coverMat.HasProperty("_BaseColorMap")) coverMat.SetTexture("_BaseColorMap", tex); if (coverMat.HasProperty("_BaseMap")) coverMat.SetTexture("_BaseMap", tex); if (coverMat.HasProperty("_BaseColor")) coverMat.SetColor("_BaseColor", Color.white); if (coverMat.HasProperty("_Color")) coverMat.SetColor("_Color", Color.white); }
+        var c = ProceduralMesh.MakeMesh("ManholeCover", transform, ProceduralMesh.Cylinder, ManholePos + Vector3.up * 0.04f, new Vector3(0.92f, 0.035f, 0.92f), coverMat); cover = c.transform;
         hole.SetActive(true);
     }
 
@@ -150,6 +152,15 @@ public class SewerIntro : MonoBehaviour
         float t0 = 0f; Quaternion q0 = player.transform.rotation; Vector3 flat = survivor.position - player.transform.position; flat.y = 0f; Quaternion q1 = Quaternion.LookRotation(flat.normalized);
         while (t0 < 0.8f) { t0 += Time.deltaTime; player.transform.rotation = Quaternion.Slerp(q0, q1, Mathf.SmoothStep(0, 1, t0 / 0.8f)); yield return null; }
         if (subtitle != null) subtitle.gameObject.SetActive(true);
+        // the real voice (ElevenLabs recording saved as Assets/Zombified/Resources/Zombified/Audio/survivor.mp3): the subtitles follow it
+        var voice = Resources.Load<AudioClip>("Zombified/Audio/survivor");
+        if (voice != null)
+        {
+            string full = "The zombies... they *cough* killed us all... I was the last survivor... Make me *sputter* proud and kill them all... I believe in you.";
+            PlaySynth(voice, 1f); float vt = 0f;
+            while (vt < voice.length) { vt += Time.deltaTime; int n = Mathf.Clamp(Mathf.FloorToInt(vt / voice.length * 1.06f * full.Length), 0, full.Length); SetSub(full.Substring(0, n).Replace("*cough*", "<i><color=#9a8a6a>*cough*</color></i>").Replace("*sputter*", "<i><color=#9a8a6a>*sputter*</color></i>")); if (torso != null && Random.value < 0.02f) torso.localRotation = Quaternion.Euler(-18f, 0, 0); else if (torso != null) torso.localRotation = Quaternion.Slerp(torso.localRotation, Quaternion.Euler(-7f, 0, 0), Time.deltaTime * 4f); yield return null; }
+            yield return DeathScene(); yield break;
+        }
         string html = "";
         string[] tokens = { "The zombies...", "|1.0", " they ", "*cough*", " killed us all...", "|1.2", " I was the last survivor...", "|1.3", " Make me ", "*sputter*", " proud and kill them all...", "|1.3", " I believe in you." };
         yield return new WaitForSeconds(0.6f);
@@ -173,7 +184,11 @@ public class SewerIntro : MonoBehaviour
             if (torso != null) torso.localRotation = Quaternion.Euler(-7f, 0, 0);
         }
         yield return new WaitForSeconds(1.2f);
-        // the last breath: he sags, the head drops, the hand falls
+        yield return DeathScene();
+    }
+
+    IEnumerator DeathScene()
+    {
         PlaySynth(Synth.LastBreath(), 0.8f); dead = true;
         SetSub("<i><color=#9a8a6a>He is gone.</color></i>");
         float d = 0f; while (d < 2.2f) { d += Time.deltaTime; head.localRotation = Quaternion.Slerp(head.localRotation, Quaternion.Euler(32f, 0, 42f), Time.deltaTime * 1.5f); torso.localRotation = Quaternion.Slerp(torso.localRotation, Quaternion.Euler(-2f, 0, 0), Time.deltaTime * 1.2f); yield return null; }
@@ -192,61 +207,60 @@ public class SewerIntro : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ the ladder and the heavy manhole cover
-    public string LadderPrompt() { return climbing || coverBusy ? "" : coverOpen ? "[E]  CLIMB UP THE LADDER" : "[E]  PUSH THE MANHOLE COVER OPEN"; }
-    public void UseLadder()
-    {
-        if (climbing || coverBusy) return;
-        if (!coverOpen) StartCoroutine(PushCover()); else StartCoroutine(Climb());
-    }
+    float prog;   // how far the cover has been pushed (0..1): it only moves while you HOLD E
+    public string LadderPrompt() { return climbing ? "" : "[E]  CLIMB THE LADDER"; }
+    public void UseLadder() { if (!climbing) StartCoroutine(ClimbOut()); }
 
-    IEnumerator PushCover()
-    {
-        coverBusy = true; if (pm != null) pm.enabled = false;
-        float dur = 3.6f, t = 0f; int lastPush = -1; Vector3 baseP = ManholePos + Vector3.up * 0.04f;
-        // progress against time: three heavy pushes with the cover stuck in between
-        float[,] K = { { 0f, 0f }, { 0.1f, 0f }, { 0.22f, 0.08f }, { 0.3f, 0.08f }, { 0.45f, 0.27f }, { 0.56f, 0.27f }, { 0.62f, 0.28f }, { 0.8f, 0.64f }, { 0.88f, 0.64f }, { 1f, 1f } };
-        Quaternion pitchStart = cam.localRotation;
-        while (t < dur)
-        {
-            t += Time.deltaTime; float k = Mathf.Clamp01(t / dur); int i = 0; while (i < K.GetLength(0) - 2 && k > K[i + 1, 0]) i++;
-            float f = Mathf.Clamp01((k - K[i, 0]) / (K[i + 1, 0] - K[i, 0])), e = f * f * (3f - 2f * f), p = K[i, 1] + (K[i + 1, 1] - K[i, 1]) * e;
-            bool moving = K[i + 1, 1] > K[i, 1] + 0.001f && f < 1f; float sh = moving || k > 0.95f ? 0f : (Random.value - 0.5f) * 0.012f;
-            cover.position = baseP + new Vector3(p * 1.05f + sh, moving ? 0.012f : 0f, sh * 0.6f); cover.rotation = Quaternion.Euler(sh * 100f, p * 30f, sh * 100f);
-            int push = k < 0.1f ? 0 : k < 0.3f ? 1 : k < 0.56f ? 2 : k < 0.88f ? 3 : 4;
-            if (push != lastPush) { lastPush = push; if (push > 0) { PlaySynth2(Synth.Scrape(), 0.85f); if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.35f, 0.04f); } }
-            if (moving && VfxHub.Instance != null && Random.value < Time.deltaTime * 14f) VfxHub.Instance.Emit(VfxHub.Instance.dust, new Vector3(cover.position.x - 0.3f, 0.05f, cover.position.z), Vector3.up, 2, 0.3f, 1.4f, 70, 0.12f, 0.3f, 0.5f, 1.1f);
-            cam.localRotation = Quaternion.Slerp(cam.localRotation, Quaternion.Euler(-62f, 0, 0), Time.deltaTime * 4f);   // looking up at the cover, shoving it with both hands
-            yield return null;
-        }
-        cover.position = baseP + new Vector3(1.05f, 0f, 0f); coverOpen = true; coverBusy = false;
-        PlaySynth2(Synth.Scrape(), 0.5f); if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.6f, 0.06f);
-        cam.localRotation = pitchStart; if (pm != null) pm.enabled = true;
-    }
-    void PlaySynth2(AudioClip clip, float vol) { var a = AudioManager.Instance; if (a != null && clip != null) a.Play3DSFX(clip, ManholePos + Vector3.down * 2f, vol, Random.Range(0.9f, 1.1f)); }
-
-    IEnumerator Climb()
+    /// <summary>Climb the ladder up to the cover, hold E to push it (heavy, three tries) until it is all the way open, then climb out.</summary>
+    IEnumerator ClimbOut()
     {
         climbing = true; if (pm != null) pm.enabled = false;
         Vector3 from = player.transform.position, foot = new Vector3(ManholePos.x, FloorY + 0.05f, ManholePos.z + 0.15f), top = new Vector3(ManholePos.x - 0.1f, 0.1f, ManholePos.z + 1.1f);
-        float dur = 3.4f, t = 0f; Quaternion yaw0 = player.transform.rotation;
-        if (fade != null) { fade.gameObject.SetActive(true); }
-        while (t < dur)
+        float sMax = coverOpen ? 1f : (-1.78f - FloorY) / (0f - FloorY), s = 0f, walk = 0f; int lastRung = -1;
+        float[,] K = { { 0f, 0f }, { 0.1f, 0f }, { 0.22f, 0.08f }, { 0.3f, 0.08f }, { 0.45f, 0.27f }, { 0.56f, 0.27f }, { 0.62f, 0.28f }, { 0.8f, 0.64f }, { 0.88f, 0.64f }, { 1f, 1f } };
+        float[] cp = { 0f, 0.3f, 0.56f, 0.88f }; Vector3 baseP = ManholePos + Vector3.up * 0.04f; float sndT = 0f;
+        Quaternion yaw0 = player.transform.rotation; Quaternion pitch0 = cam.localRotation;
+        if (fade != null) fade.gameObject.SetActive(true);
+        while (s < 1f || !coverOpen)
         {
-            t += Time.deltaTime; float k = Mathf.Clamp01(t / dur), a = Mathf.Clamp01(k / 0.2f), b = Mathf.Clamp01((k - 0.2f) / 0.72f);
+            float dt = Time.deltaTime; string prompt = "";
+            if (walk < 0.7f) { walk += dt; float a = Mathf.SmoothStep(0, 1, Mathf.Clamp01(walk / 0.7f)); Teleport(Vector3.Lerp(from, foot, a)); player.transform.rotation = Quaternion.Slerp(yaw0, Quaternion.identity, a); yield return null; continue; }
+            if (s < sMax) s = Mathf.Min(sMax, s + dt / 3f);
+            else if (!coverOpen)
+            {
+                // right under the cover: HOLD E and keep holding, the whole way
+                float was = prog;
+                if (GameInput.InteractHeld) prog = Mathf.Min(1f, prog + dt / 6.5f);
+                else if (prog > 0f) { float fl = 0f; foreach (float c in cp) if (prog >= c) fl = c; prog = Mathf.Max(fl, prog - dt * 0.25f); }
+                int i = 0; while (i < K.GetLength(0) - 2 && prog > K[i + 1, 0]) i++;
+                float f = Mathf.Clamp01((prog - K[i, 0]) / (K[i + 1, 0] - K[i, 0])), e = f * f * (3f - 2f * f), p = K[i, 1] + (K[i + 1, 1] - K[i, 1]) * e;
+                bool moving = GameInput.InteractHeld && prog > was && K[i + 1, 1] > K[i, 1] + 0.001f && f < 1f, strain = GameInput.InteractHeld && !moving;
+                float sh = strain ? (Random.value - 0.5f) * 0.014f : 0f;
+                cover.position = baseP + new Vector3(p * 1.05f + sh, moving ? 0.012f : 0f, sh * 0.6f); cover.rotation = Quaternion.Euler(sh * 100f, p * 30f, sh * 100f);
+                sndT -= dt;
+                if (moving && sndT <= 0f) { sndT = 0.9f; PlaySynth2(Synth.Scrape(), 0.85f); if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.15f, 0.03f); }
+                else if (strain && sndT <= 0f) { sndT = 0.7f; PlaySynth2(Synth.Scrape(), 0.35f); if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.3f, 0.03f); }
+                if (moving && VfxHub.Instance != null && Random.value < dt * 14f) VfxHub.Instance.Emit(VfxHub.Instance.dust, new Vector3(cover.position.x - 0.3f, 0.05f, cover.position.z), Vector3.up, 2, 0.3f, 1.4f, 70, 0.12f, 0.3f, 0.5f, 1.1f);
+                prompt = "HOLD [E] TO PUSH THE COVER OPEN  " + Mathf.RoundToInt(prog * 100f) + "%";
+                cam.localRotation = Quaternion.Slerp(cam.localRotation, Quaternion.Euler(-62f, 0, 0), dt * 4f);
+                if (prog >= 1f) { cover.position = baseP + new Vector3(1.05f, 0f, 0f); coverOpen = true; PlaySynth2(Synth.Scrape(), 0.5f); if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.6f, 0.06f); }
+            }
+            else if (s < 1f) { s = Mathf.Min(1f, s + dt / 3f); cam.localRotation = Quaternion.Slerp(cam.localRotation, pitch0, dt * 4f); }
             // hand over hand: the camera rises in steps, one per rung
-            float q = b * 17f, step = (Mathf.Floor(q) + Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((q - Mathf.Floor(q)) * 1.5f))) / 17f;
-            Vector3 pos = Vector3.Lerp(from, foot, Mathf.SmoothStep(0, 1, a)); pos.y = k < 0.2f ? from.y : Mathf.Lerp(FloorY + 0.05f, 0.1f, step);
-            if (k > 0.92f) pos = Vector3.Lerp(new Vector3(foot.x, 0.1f, foot.z), top, Mathf.SmoothStep(0, 1, (k - 0.92f) / 0.08f));
-            Teleport(pos); player.transform.rotation = Quaternion.Slerp(yaw0, Quaternion.identity, Mathf.SmoothStep(0, 1, a));
-            if (Mathf.Floor(q) != Mathf.Floor((t - Time.deltaTime) / dur / 0.72f * 17f) && AudioManager.Instance != null && AudioManager.Instance.fleshImpactClips != null) AudioManager.Instance.Play2DSFX(AudioManager.Pick(AudioManager.Instance.fleshImpactClips), 0.12f, 2f);
-            // the camera passes through the street: a short fade to black hides the underside of the ground
-            if (fade != null) { float f = Mathf.Clamp01(1f - Mathf.Abs(k - 0.78f) / 0.07f); fade.color = new Color(0, 0, 0, f); }
+            float q = s * 17f, step = (Mathf.Floor(q) + Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((q - Mathf.Floor(q)) * 1.5f))) / 17f;
+            if (Mathf.FloorToInt(q) != lastRung && prompt == "") { lastRung = Mathf.FloorToInt(q); if (AudioManager.Instance != null && AudioManager.Instance.fleshImpactClips != null && AudioManager.Instance.fleshImpactClips.Length > 0) AudioManager.Instance.Play2DSFX(AudioManager.Pick(AudioManager.Instance.fleshImpactClips), 0.12f, 2f); }
+            Teleport(new Vector3(foot.x, Mathf.Lerp(FloorY + 0.05f, 0.1f, Mathf.Min(1f, step)), foot.z));
+            if (fade != null) fade.color = new Color(0, 0, 0, Mathf.Clamp01(1f - Mathf.Abs(s - 0.93f) / 0.05f));   // a short fade hides the underside of the street as you pass through it
+            if (subtitle != null) { subtitle.gameObject.SetActive(prompt != ""); subtitle.text = prompt; }
             yield return null;
         }
+        if (subtitle != null) subtitle.gameObject.SetActive(false);
+        float t = 0f; while (t < 0.5f) { t += Time.deltaTime; Teleport(Vector3.Lerp(new Vector3(foot.x, 0.1f, foot.z), top, Mathf.SmoothStep(0, 1, t / 0.5f))); yield return null; }
         if (fade != null) fade.gameObject.SetActive(false);
-        Teleport(top); climbing = false; Active = false; if (pm != null) pm.enabled = true;
+        cam.localRotation = pitch0; Teleport(top); climbing = false; Active = false; if (pm != null) pm.enabled = true;
         if (HorrorUIManager.Instance != null) HorrorUIManager.Instance.ShowBanner("LEVEL " + (GameManager.Instance != null ? GameManager.Instance.currentLevel : 1), 3f, new Color(0.8f, 0.1f, 0.1f));
     }
+    void PlaySynth2(AudioClip clip, float vol) { var a = AudioManager.Instance; if (a != null && clip != null) a.Play3DSFX(clip, ManholePos + Vector3.down * 2f, vol, Random.Range(0.9f, 1.1f)); }
 
     void OnDestroy() { Active = false; }
 }
