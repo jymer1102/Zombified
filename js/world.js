@@ -9,6 +9,8 @@ import { CarBody, restPose, qFromEuler, qSlerp, lowestRel, comOffset } from './c
 import { chunkTriangles, planChunk, stepChunk } from './shatter.js';
 import { artTex } from './art.js';
 import { installDecor } from './worlddecor.js';
+import { LIQUID } from './art.js';
+import { isTitanLevel } from './config.js';
 import { installSewer, SY } from './sewer.js';
 const WALL_NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }];   // outward normal of each of a building's four walls
 
@@ -91,7 +93,7 @@ export class World {
     this.batches = {}; this.mats = this.makeMaterials();
     this.climbables = [];   // low props (crates, barriers, low boxes) that zombies can haul themselves over, see Zombie.tryClimb()
     this.lamps = []; this.pickups = []; this.signs = []; this.barrels = []; this.spawn = []; this.stairs = []; this.slabRects = [];
-    this.fixtures = []; this.manholes = []; this.drains = []; this.survivor = null;
+    this.fixtures = []; this.manholes = []; this.drains = []; this.survivor = null; this.bloodSpots = []; this.flooded = isTitanLevel(level);   // the sewers are flooded during the final fight
     this.interiors = []; this.playerStart = { x: 0, y: 0, z: -44 };
     this.lightPool = []; this.lightTimer = 0; this.shadowBudget = 0;
     const n = quality.lights; for (let i = 0; i < n; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 16, 1.6); l.userData.slot = i; scene.add(l); this.lightPool.push(l); }
@@ -348,6 +350,22 @@ export class World {
     }
   }
 
+  /** is this point inside something solid (a wall, a crate ...)? */
+  solidAt(x, y, z) { let hit = false; this.query(x - 0.03, z - 0.03, x + 0.03, z + 0.03, (c) => { if (!hit && !c.dead && y > c.y0 - 0.01 && y < c.y1 + 0.01 && x > c.x0 - 0.01 && x < c.x1 + 0.01 && z > c.z0 - 0.01 && z < c.z1 + 0.01) hit = true; }); return hit; }
+  /** A picture painted on a wall (blood, graffiti ...) must lie on solid wall over its WHOLE area: it must not hang over the end of a wall, a window, a doorway or a corner, or float in mid-air.
+      p = centre of the picture on the wall surface, n = the wall's outward normal. Returns the scale (1, 0.75, 0.55) at which it fits, or 0 if it does not fit at all. */
+  fitOnWall(p, n, w, h, roll = 0) {
+    const nx = n.x || 0, nz = n.z || 0, rx = nz, rz = -nx, cr = Math.cos(roll), sr = Math.sin(roll);
+    for (const k of [1, 0.75, 0.55]) {
+      let ok = true;
+      for (const [u0, v0] of [[0, 0], [1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const u = u0 * w * 0.5 * 0.9 * k, v = v0 * h * 0.5 * 0.9 * k, uu = u * cr - v * sr, vv = u * sr + v * cr;
+        if (!this.solidAt(p.x + rx * uu - nx * 0.07, p.y + vv, p.z + rz * uu - nz * 0.07)) { ok = false; break; }
+      }
+      if (ok) return k;
+    }
+    return 0;
+  }
   /** is there room for a prop with this footprint (half sizes hx, hz) here? Nothing solid within `margin` of it and no other prop already registered there. Used so that nothing overlaps. */
   propFree(x, z, hx, hz = hx, margin = 0.45, y = 0.12, ytop = 2.2) {
     if (Math.abs(x) > 45.2 || Math.abs(z) > 45.2 || this.fixtureNear(x, z, hx + margin, hz + margin)) return false; let free = true;
@@ -529,9 +547,14 @@ export class World {
   syncCar(car) {
     const g = car.group, c = Math.cos(car.ry), s = Math.sin(car.ry), flip = Math.abs(car.roll) > 1.5 || Math.abs(car.pitch) > 1.5;
     g.position.set(car.x, car.y, car.z); if (car.qa) g.quaternion.set(car.qa[0], car.qa[1], car.qa[2], car.qa[3]); else g.rotation.set(car.pitch, car.ry, car.roll); g.updateMatrixWorld(true);
-    const active = car.state === 'rest' || car.state === 'slide';
+    const active = car.state === 'rest' || car.state === 'slide' || car.state === 'wreck';
     for (const col of car.cols) {
-      col.dead = !active; if (!active) continue; const d = col.dim, ex = Math.abs(c) * d.w / 2 + Math.abs(s) * d.d / 2, ez = Math.abs(s) * d.w / 2 + Math.abs(c) * d.d / 2;
+      col.dead = !active; if (!active) continue;
+      if (car.state === 'wreck') {   // lying at any angle: the box that holds each part of the car, turned with the car
+        const d = col.dim; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9; const v = this._wv || (this._wv = new THREE.Vector3());
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) { v.set(d.lx + sx * d.w / 2, d.ly + sy * d.h / 2, d.lz + sz * d.d / 2).applyMatrix4(g.matrixWorld); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z); }
+        col.x0 = x0; col.x1 = x1; col.y0 = y0; col.y1 = y1; col.z0 = z0; col.z1 = z1; this.moveCollider(col); continue;
+      } const d = col.dim, ex = Math.abs(c) * d.w / 2 + Math.abs(s) * d.d / 2, ez = Math.abs(s) * d.w / 2 + Math.abs(c) * d.d / 2;
       const px = car.x + d.lx * c + d.lz * s, pz = car.z - d.lx * s + d.lz * c, ly = (car.flipped ? 1.6 - d.ly : d.ly) + (car.gy || 0); // a flipped car sits on its roof; gy = height of whatever it is parked on
       col.x0 = px - ex; col.x1 = px + ex; col.z0 = pz - ez; col.z1 = pz + ez; col.y0 = ly - d.h / 2; col.y1 = ly + d.h / 2; this.moveCollider(col);
     }
@@ -595,7 +618,7 @@ export class World {
           car.fxCd = 0.22; G.audio.play('crash', { vol: Math.min(1, 0.4 + hard / 14), pos: { x: car.x, y: 0.5, z: car.z } }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(Math.min(0.55, hard / 30), 0.2 * Math.max(0.2, 1 - d / 40));
           const U = new THREE.Vector3(0, 1, 0); G.gore.dust.burst(car.x, car.y + 0.2, car.z, U, 5, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, car.y + 0.3, car.z, U, 8, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); G.gore.rubble.burst(car.x, car.y + 0.3, car.z, U, 4, 2, 6, 80, 0.04, 0.09, 0.6, 1.2);
         }
-        if (b.rest > 0.3 || car.age > 14 || car.y < -8) this.settleCar(car);
+        if (b.rest > 0.3 || car.age > 14 || car.y < -8) this.wreckCar(car);
       } else if (car.state === 'settle') {   // it has stopped moving: it tips over onto its wheels or its roof (the two ways a parked car can sit) instead of snapping into place
         moving = true; const T = car.tw; T.t += dt / T.dur; const k = Math.min(1, T.t), e = k * k * (3 - 2 * k), q = qSlerp(T.q0, T.q1, e), com = comOffset(q);
         car.x = T.cx - com[0]; car.y = T.gy - lowestRel(q) - com[1]; car.z = T.cz - com[2]; car.qa = q; this.syncCar(car);
@@ -609,7 +632,7 @@ export class World {
     if (!moving && this.navDirty) { this.navDirty = false; this.rebuildNav0(); }
   }
   /** a boss grabs this car: it stops being a solid object until it lands again */
-  grabCar(car, holder) { car.state = 'carried'; car.holder = holder || null; car.gy = 0; car.flipped = false; car.roll = car.pitch = 0; car.qa = null; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
+  grabCar(car, holder) { car.qa = null; car.pitch = car.roll = 0; car.state = 'carried'; car.holder = holder || null; car.gy = 0; car.flipped = false; car.roll = car.pitch = 0; car.qa = null; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
   /** the car leaves whatever was holding it or supporting it: from here on it is a falling rigid body */
   launchCar(car, v, w, harmless) {
     this.setCarLights(car, false); car.state = 'thrown'; car.holder = null; car.age = 0; car.hit = !!harmless; car.nokill = !!harmless; car.zset = new Set(); car.bounceCd = 0; car.fxCd = 0; car.chk = 0;
@@ -632,6 +655,12 @@ export class World {
     return low;
   }
   /** the body has stopped: work out how it will end up (wheels or roof, which way it faces, what it sits on) and start the tip-over */
+  /** a thrown car stays exactly where it lands, however it lands (on its side, its roof, at an angle): it no longer tips back onto its wheels */
+  wreckCar(car) {
+    const b = car.body; if (car.y < -6) { b.cm[1] += 12; return; }   // fell out of the world: back up, it lands again
+    car.state = 'wreck'; car.qa = b.q.slice(); car.body = null; car.vx = car.vy = car.vz = 0; car.cd = 0.5; car.holder = null; car.gy = 0; car.flipped = false; this.syncCar(car); this.navDirty = true;
+    const G = this.game; if (G) { G.audio.play('crash', { vol: 0.6, pos: { x: car.x, y: 0.5, z: car.z }, rate: 1.1 }); G.gore.dust.burst(car.x, car.y + 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); }
+  }
   settleCar(car) {
     const b = car.body; if (car.y < -6) { b.cm[1] += 12; }   // fell out of the world: back up, it lands again
     const rp = restPose(b), u = b.up()[1]; let inverted = rp.inverted; if (Math.abs(u) < 0.5) inverted = Math.random() < 0.35;   // on its side: usually it falls back on its wheels
@@ -916,7 +945,7 @@ export class World {
   // ---------------- per-frame ----------------
   update(dt, t, cam, playerPos) {
     for (const l of this.lamps) this.updateLamp(l, dt, t);
-    this.updateCars(dt); this.updateDebris(dt); if (this.manholes.length) this.updateSewer(dt, t); const under = playerPos.y < -2; for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
+    LIQUID.value = t; this.updateCars(dt); this.updateDebris(dt); if (this.manholes.length) this.updateSewer(dt, t); const under = playerPos.y < -2; for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
     this.lightTimer -= dt;
     if (this.lightTimer <= 0) {
       this.lightTimer = 0.12; const px = playerPos.x, py = playerPos.y, pz = playerPos.z;
