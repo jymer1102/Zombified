@@ -13,7 +13,7 @@ import { Hud } from './hud.js';
 import { Post } from './post.js';
 import { clamp, lerp, damp } from './util.js';
 import { ACTIONS, Binds, codeLabel, isReserved, LOCKABLE } from './keys.js';
-import { MAX_LEVEL, DAY_SECONDS, isBossLevel, isTitanLevel, quota, bossName, UNLOCK, GUN_LABEL } from './config.js';
+import { DIFFICULTY, MAX_LEVEL, DAY_SECONDS, isBossLevel, isTitanLevel, quota, bossName, UNLOCK, GUN_LABEL } from './config.js';
 
 if (window.__ZOMBIFIED_BLOCKED) throw new Error('Embedding blocked: email dev@jymer1102.com for permission.');   // see js/guard.js
 
@@ -55,7 +55,7 @@ function buildSky(tex) {
 
 class Game {
   constructor() {
-    this.save = store.get(); const url = new URLSearchParams(location.search);
+    this.save = store.get(); this.setDifficulty(this.save.difficulty || 'normal'); const url = new URLSearchParams(location.search);
     this.qualityChoice = url.get('q') || this.save.quality || 'auto';
     this.quality = { ...QUALITY[Game.resolveQuality(this.qualityChoice)] };   // our own copy: setQuality() changes it in place, so everything that holds a reference sees the new values
     this.texRes = this.quality.tex;
@@ -124,14 +124,19 @@ class Game {
     this.sky.material.uniforms.uD.value = d; this.sky.material.uniforms.uWarm.value = warm; this.sky.material.uniforms.uSun.value.set(sx, Math.max(0.02, sy), sz); this.sunDir = [sx, sy, sz];
     if (this.world) this.world.dayAmt = d;
     const gr = this.post && this.post.grade; if (gr) gr.uniforms.sat.value = L(0.86, 1.02);
+    // the difficulty changes how dark the night is: Easy sees a lot, Nightmare nothing but the flashlight, the street lamps and the car lights
+    { const D = this.diff || DIFFICULTY.normal; this.hemi.intensity *= D.ambient; this.moon.intensity *= D.ambient; this.scene.fog.density *= D.fog; if (D.ambient === 0) { this.hemi.color.setHex(0x000000); this.hemi.groundColor.setHex(0x000000); }
+      const pu = this.post && this.post.grade && this.post.grade.uniforms; if (pu && pu.vig) { pu.vig.value = 0.32 * D.vignette; pu.grain.value = 0.045 * D.grain; } }
     if (this.underground) {   // down in the sewer it is always night: no sun or moon, a little cold green ambient, thick damp air
-      this.hemi.color.setHex(0x4a6a58); this.hemi.groundColor.setHex(0x0c100c); this.hemi.intensity = 0.3; this.moon.intensity = 0; this.scene.fog.color.setHex(0x0b110d); this.scene.fog.density = 0.032;
+      this.hemi.color.setHex(0x4a6a58); this.hemi.groundColor.setHex(0x0c100c); this.hemi.intensity = 0.06; this.moon.intensity = 0; this.scene.fog.color.setHex(0x0b110d); this.scene.fog.density = 0.032;
     }
   }
+  /** Easy / Normal / Hard / Nightmare (see DIFFICULTY in config.js). Read live by the zombies, the spawner and the lighting. */
+  setDifficulty(name) { this.diffName = DIFFICULTY[name] ? name : 'normal'; this.diff = DIFFICULTY[this.diffName]; this.save.difficulty = this.diffName; if (this.world && this.scene && this.hemi) { this.applyDay(this.dayAmt || 0, this.dayWarm || 0, this.dayUp !== false); } }
   /** called every frame by the player: true while below the street */
   setUnderground(flag) { if (flag === this.underground) return; this.underground = flag; this.applyDay(this.dayAmt || 0, this.dayWarm || 0, this.dayUp !== false); if (this.world) this.world.dayAmt = this.dayAmt || 0; }
   /** the dying survivor has said his last words: show the way out */
-  onSurvivorDied() { setTimeout(() => { if (this.state === 'play') this.hud.banner('CLIMB THE LADDER', 3.2, '#c9b890'); }, 2600); setTimeout(() => { if (this.state === 'play') this.hud.popup('PRESS E AT THE LADDER TO PUSH THE COVER OPEN', '#c9b890'); }, 4200); }
+  onSurvivorDied() { setTimeout(() => { if (this.state === 'play') this.hud.banner('CLIMB THE LADDER', 3.2, '#c9b890'); }, 2600); setTimeout(() => { if (this.state === 'play') this.hud.popup('PRESS E TO CLIMB THE LADDER, THEN HOLD E TO PUSH THE COVER OPEN', '#c9b890'); }, 4200); }
   onEnterSewer() { this.hud.popup('THE SEWERS', '#9fb090'); }
   onLeaveSewer() { if (this.intro) { this.intro = false; this.hud.banner(waveTitle(this.level), 3, '#c01818'); } }
   /** the day timeline: sunrise (0 - 7 s), full daylight, sunset (last 7 s) */
@@ -154,7 +159,7 @@ class Game {
   /** mode: 'new' (fresh loadout, no money) | 'continue' (loadout and money from the save) */
   async startLevel(level, mode = 'continue') {
     $('loading').classList.remove('hidden'); $('loadtext').textContent = 'Generating wave ' + level + '...'; await frame();
-    this.level = level; this.state = 'play'; this.over = false; this.transition = false; this.health = 100; this.kills = 0; this.killsNeeded = quota(level); this.phase = 'night'; this.cycle = null;
+    this.level = level; this.state = 'play'; this.over = false; this.transition = false; this.health = 100; this.kills = 0; this.killsNeeded = Math.max(5, Math.round(quota(level) * this.diff.quota)); this.phase = 'night'; this.cycle = null;
     await this.buildWorld(level); this.zombies.reset(); this.combat.grenades.length = 0; this.combat.rockets.forEach((r) => this.scene.remove(r.m)); this.combat.rockets.length = 0;
     const P = this.player, camp = this.campaign;
     if (mode === 'new' || !camp) { this.score = 0; P.restore({ owned: { knife: true }, ammo: {}, grenades: 2 }); }
@@ -166,7 +171,7 @@ class Game {
     this.world.refreshStores(level, P.owned); this.world.refreshDrops(level, P.owned); this.supplyT = 45;
     this.saveCampaign(level);   // checkpoint: dying (or quitting) in this level brings you back here with this money and loadout
     this.flow0 = this.flow1 = this.flowS = null; this.flowT = 0; $('loading').classList.add('hidden'); $('hud').classList.remove('hidden'); $('menu').classList.add('hidden'); $('death').classList.add('hidden'); document.body.classList.add('in-game');
-    this.hud.banner(waveTitle(level), 3, '#c01818'); this.hud.health(this.health, 100);
+    this.hud.banner(waveTitle(level), 3, '#c01818'); this.hud.health(this.health, 100); if (isTitanLevel(level)) setTimeout(() => { if (this.state === 'play') this.hud.popup('THE SEWERS ARE FLOODED - YOU CAN NOT USE THEM', '#6aa8c8'); }, 3500);
     if (got.length) setTimeout(() => this.hud.popup('NEW WEAPON: ' + GUN_LABEL[got[got.length - 1]], '#ffd24a'), 1600);
     track('level_start', { level }); await frame(); this.lock();
     this.starting = false; if (!this.player.locked && document.pointerLockElement !== this.canvas) setTimeout(() => { if (this.state === 'play' && !this.player.locked && !this.over && $('pause').classList.contains('hidden')) $('clickplay').classList.remove('hidden'); }, 400);
@@ -189,7 +194,7 @@ class Game {
   skipDay() { if (this.phase !== 'day' || !this.cycle || this.cycle.t >= DAY_SECONDS - 7) return; this.cycle.t = DAY_SECONDS - 7; this.cycle.fast = true; this.hud.popup('SKIPPING THE DAY', '#ffd27a'); }
   /** sunset is over: the next night starts */
   startNight() {
-    this.level++; this.kills = 0; this.killsNeeded = quota(this.level); this.phase = 'night'; this.cycle = null; this.applyDay(0, 0); this.zombies.reset(); this.supplyT = 45;
+    this.level++; this.kills = 0; this.killsNeeded = Math.max(5, Math.round(quota(this.level) * this.diff.quota)); this.phase = 'night'; this.cycle = null; this.applyDay(0, 0); this.zombies.reset(); this.supplyT = 45;
     this.hud.banner(waveTitle(this.level), 3.2, '#c01818'); this.audio.play('roar', { vol: 0.35, jitter: false, rate: 1.1 });
     this.saveCampaign(this.level); track('level_start', { level: this.level });
   }
@@ -371,6 +376,7 @@ async function boot() {
   };
   $('btn-confirm-yes').onclick = () => { game.clearCampaign(); play(1, 'new'); };
   $('btn-confirm-no').onclick = () => { $('confirm').classList.add('hidden'); $('menu').classList.remove('hidden'); };
+  { const sel = $('s-diff'), note = $('diff-note'), show = () => { note.textContent = game.diff.info; }; sel.value = game.diffName; show(); sel.onchange = () => { game.setDifficulty(sel.value); store.set(game.save); show(); }; }
   game.refreshMenu();
   $('btn-resume').onclick = () => { $('pause').classList.add('hidden'); game.lock(); };
   $('btn-quit').onclick = () => game.toMenu();
