@@ -6,7 +6,7 @@
 //   * zombies get their own path grid (Nav.bS) and a distance field to every ladder, so they can climb out of the manholes and go back down
 import * as THREE from 'three';
 import { clamp, TAU } from './util.js';
-import { artTex } from './art.js';
+import { artTex, liquefy } from './art.js';
 
 export const SY = -5.2;       // the sewer floor
 export const CEIL = -1.25;    // underside of the sewer ceiling
@@ -58,7 +58,7 @@ export function installSewer(World) {
 
     buildSewer() {
       const T = this.T, M = this.mats, std = (t, o) => new THREE.MeshStandardMaterial({ map: t ? t.map : null, bumpMap: t ? t.bump : null, bumpScale: o.bump ?? 1.5, roughness: o.r ?? 0.8, metalness: o.m ?? 0, color: o.c ?? 0xffffff });
-      M.sbrick = std(T.brick, { c: 0x6c7a66, r: 0.55, bump: 2.2 }); M.sfloor = std(T.concrete, { c: 0x4a4d44, r: 0.35, m: 0.08 }); M.sceil = std(T.concrete, { c: 0x3d403a, r: 0.9 }); M.spipe = std(T.metal, { c: 0x6a5a46, r: 0.5, m: 0.6 });
+      M.sbrick = std(T.brick, { c: 0x6c7a66, r: 0.55, bump: 2.2 }); M.sfloor = std(T.concrete, { c: 0x4a4d44, r: 0.35, m: 0.08 }); M.sceil = std(T.concrete, { c: 0x3d403a, r: 0.9 }); M.spipe = std(T.metal, { c: 0x6a5a46, r: 0.5, m: 0.6 }); M.grate = new THREE.MeshStandardMaterial({ map: artTex('surfaces/storm_grate.png'), transparent: true, alphaTest: 0.45, roughness: 0.55, metalness: 0.55, side: THREE.DoubleSide });
       this.fixtures = this.fixtures || []; this.manholes = []; this.drains = []; this.sewerSpawn = []; this.sewerLamps = [];
       const grid = new Uint8Array(CN * CN); this.sewerGrid = grid;
       for (const [x0, x1, z0, z1] of RECTS) for (let j = Math.round((z0 - C0) / CS); j < Math.round((z1 - C0) / CS); j++) for (let i = Math.round((x0 - C0) / CS); i < Math.round((x1 - C0) / CS); i++) grid[j * CN + i] = 1;
@@ -90,7 +90,7 @@ export function installSewer(World) {
       for (let i = 0; i < CN; i++) for (const di of [-1, 1]) { let j = 0; while (j < CN) { if (!(open(i, j) && !open(i + di, j))) { j++; continue; } let k = j; while (k < CN && open(i, k) && !open(i + di, k)) k++; wall(false, di < 0 ? cx(i) : cx(i + 1), cx(j), cx(k), di); j = k; } }
       // ceiling ribs, pipes along the walls, and the cage lamps
       const pipe = (x, y, z, len, alongX, r = 0.11) => { const g = new THREE.CylinderGeometry(r, r, len, 10); if (alongX) g.rotateZ(Math.PI / 2); else g.rotateX(Math.PI / 2); g.translate(x, y, z); this.batch('spipe').push(g); };
-      const lampAt = (x, z) => { this.box('bulb', x, CEIL - 0.1, z, 0.22, 0.07, 0.22, { collide: false }); this.box('dark', x, CEIL - 0.06, z, 0.34, 0.03, 0.34, { collide: false }); const l = this.lamp(x, CEIL - 0.4, z, { color: 0xffbf70, power: 0.8, range: 11, flicker: this.rng.chance(0.4) ? 'unstable' : 'subtle', glow: 0.8 }); this.sewerLamps.push(l); };
+      const lampAt = (x, z) => { this.box('bulb', x, CEIL - 0.1, z, 0.22, 0.07, 0.22, { collide: false }); this.box('dark', x, CEIL - 0.06, z, 0.34, 0.03, 0.34, { collide: false }); const l = this.lamp(x, CEIL - 0.4, z, { color: 0xffbf70, power: 0.4, range: 9, flicker: this.rng.chance(0.4) ? 'unstable' : 'subtle', glow: 0.8 }); this.sewerLamps.push(l); };
       for (const [x0, x1, z0, z1, kind] of RECTS) {
         const alongX = (x1 - x0) > (z1 - z0), L = alongX ? x1 - x0 : z1 - z0, midx = (x0 + x1) / 2, midz = (z0 + z1) / 2, wd = alongX ? z1 - z0 : x1 - x0;
         if (kind === 'room') { lampAt(midx - 2, midz + 2); lampAt(midx + 2, midz + 2); continue; }
@@ -101,7 +101,7 @@ export function installSewer(World) {
       // keep the sewer spawn points that are really open and not in the start chamber
       this.sewerSpawn = this.sewerSpawn.filter((p) => this.sewerOpen(p.x, p.z) && Math.hypot(p.x - 1, p.z + 43) > 14);
       // the murky water running down the middle of every tunnel (it scrolls, see updateSewer)
-      this.sewerWaterTex = waterTexture(); const wmat = new THREE.MeshStandardMaterial({ map: this.sewerWaterTex, color: 0x9aa890, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.8, depthWrite: false });
+      this.sewerWaterTex = artTex('surfaces/sewer_water.jpg', { repeat: true }); const wmat = new THREE.MeshStandardMaterial({ map: this.sewerWaterTex, color: 0xffffff, roughness: 0.14, metalness: 0.15, transparent: true, opacity: 0.93, depthWrite: false });   // (the sewer water picture you made)
       RECTS.forEach(([x0, x1, z0, z1, kind], ri) => {
         if (kind === 'room') return; const alongX = (x1 - x0) > (z1 - z0), L = alongX ? x1 - x0 : z1 - z0, w = 1.5;
         const g = new THREE.PlaneGeometry(alongX ? L : w, alongX ? w : L); g.rotateX(-Math.PI / 2); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (alongX ? L : w) / 3, uv.getY(i) * (alongX ? w : L) / 3);
@@ -116,12 +116,12 @@ export function installSewer(World) {
     // ---------------------------------------------------------------- manholes
     manhole(x, z) {
       const id = this.manholes.length, grp = new THREE.Group(); grp.position.set(x, 0, z); this.group.add(grp);
-      const iron = new THREE.MeshStandardMaterial({ map: this.ironTex || (this.ironTex = ironTexture()), roughness: 0.55, metalness: 0.7 });
+      const iron = new THREE.MeshStandardMaterial({ map: this.ironTex || (this.ironTex = artTex('surfaces/manhole_cover.png')), roughness: 0.62, metalness: 0.45 });   // (the manhole cover picture you made)
       const rim = new THREE.Mesh(new THREE.RingGeometry(HOLE - 0.005, HOLE + 0.11, 28), new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.6, metalness: 0.7 })); rim.rotation.x = -Math.PI / 2; rim.position.y = 0.013; rim.receiveShadow = true; grp.add(rim);
       const holeTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 32); r.addColorStop(0, '#000'); r.addColorStop(0.7, '#050504'); r.addColorStop(1, '#1a1814'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
       const hole = new THREE.Mesh(new THREE.CircleGeometry(HOLE, 28), new THREE.MeshBasicMaterial({ map: holeTex })); hole.rotation.x = -Math.PI / 2; hole.position.y = 0.011; grp.add(hole);
       const cover = new THREE.Mesh(new THREE.CylinderGeometry(HOLE + 0.04, HOLE + 0.04, 0.07, 30), [new THREE.MeshStandardMaterial({ color: 0x24211e, roughness: 0.6, metalness: 0.7 }), iron, new THREE.MeshStandardMaterial({ color: 0x24211e, roughness: 0.8, metalness: 0.5 })]); cover.position.y = 0.04; cover.castShadow = true; cover.receiveShadow = true; grp.add(cover);
-      const m = { id, x, z, grp, cover, open: false, anim: null, t: 0, coverX: 0, dSew: null, dSurf: null, fast: false, sound: 0 };
+      const m = { id, x, z, grp, cover, open: false, anim: null, prog: 0, held: false, below: false, t: 0, coverX: 0, dSew: null, dSurf: null, fast: false, sound: 0 };
       this.manholes.push(m); this.fixture(x, z, 1.1);
       // the ceiling around the hole (the cell has no ceiling of its own)
       for (const [x0, x1, z0, z1] of [[x - 1, x - HOLE, z - 1, z + 1], [x + HOLE, x + 1, z - 1, z + 1], [x - HOLE, x + HOLE, z - 1, z - HOLE], [x - HOLE, x + HOLE, z + HOLE, z + 1]]) this.box('sceil', (x0 + x1) / 2, CEIL + 0.2, (z0 + z1) / 2, x1 - x0, 0.4, z1 - z0, { uv: 1 });
@@ -142,35 +142,53 @@ export function installSewer(World) {
     },
     /** start the cover sliding. `fast` = something is pushing it from below (a zombie): a quick bang instead of the slow struggle */
     openManhole(m, fast = false, fromBelow = false) {
-      if (m.open || m.anim) return; m.anim = { t: 0, dur: fast ? 0.7 : fromBelow ? 3.6 : 3.2, fast, below: fromBelow, push: -1 }; const G = this.game;
-      if (G && !fast) G.audio.play('scrape', { vol: 0.9, pos: { x: m.x, y: 0.2, z: m.z }, jitter: false });
+      if (m.open || m.anim) return; m.anim = { t: 0, dur: 0.7, fast: true, below: fromBelow };   // (a zombie shoves it from below: a quick bang. The player has to hold E instead, see pushManhole)
     },
-    manholeOpenAmount(m) { return m.open ? 1 : m.anim ? m.coverX / 1.05 : 0; },
+    manholeOpenAmount(m) { return m.open ? 1 : m.anim ? m.coverX / 1.05 : m.prog || 0; },
+    /** the player is holding E on a shut cover (from above, or from the foot / top of the ladder below): call every frame while it is held. See updateManholes. */
+    pushManhole(m, below) { if (!m.open && !m.anim) { m.held = true; m.below = below; } },
     updateManholes(dt) {
       const G = this.game, U = new THREE.Vector3(0, 1, 0);
-      // progress against time: three heavy pushes with the cover stuck in between (the slow version); a single shove for the fast one
+      // cover travel against effort: three heavy pushes with the cover stuck in between (you keep holding E through the stuck bits); for a zombie it is a single shove
       const SLOW = [[0, 0], [0.1, 0], [0.22, 0.08], [0.3, 0.08], [0.45, 0.27], [0.56, 0.27], [0.62, 0.28], [0.8, 0.64], [0.88, 0.64], [1, 1]], FAST = [[0, 0], [0.25, 0.05], [0.4, 0.7], [1, 1]];
+      const travel = (K, k) => { let i = 0; while (i < K.length - 2 && k > K[i + 1][0]) i++; const a = K[i], b = K[i + 1], f = clamp((k - a[0]) / (b[0] - a[0]), 0, 1), e = f * f * (3 - 2 * f); return [a[1] + (b[1] - a[1]) * e, b[1] > a[1] + 0.001 && f < 1]; };
+      const CP = [0, 0.3, 0.56, 0.88];   // once it has got past one of these it does not slide back
+      const finish = (m, fast) => {
+        m.anim = null; m.open = true; m.prog = 1; m.coverX = 1.05; m.cover.position.set(1.05, 0.04, 0); m.cover.rotation.set(0, 0.5, 0);
+        if (G) { G.audio.play(fast ? 'crash' : 'smash', { vol: fast ? 0.7 : 0.55, pos: { x: m.x + 1, y: 0.2, z: m.z }, rate: fast ? 1.2 : 1.5 }); G.gore.dust.burst(m.x + 1.0, 0.1, m.z, U, 8, 1, 4, 80, 0.3, 0.7, 0.6, 1.4); G.zombies.noise(m.x, m.z, 14); }
+        if (m.onOpen) { const f2 = m.onOpen; m.onOpen = null; f2(); }
+      };
       for (const m of this.manholes) {
-        if (!m.anim) continue; const A = m.anim; A.t += dt; const k = clamp(A.t / A.dur, 0, 1), K = A.fast ? FAST : SLOW; let i = 0; while (i < K.length - 2 && k > K[i + 1][0]) i++;
-        const a = K[i], b = K[i + 1], f = clamp((k - a[0]) / (b[0] - a[0]), 0, 1), e = f * f * (3 - 2 * f), p = a[1] + (b[1] - a[1]) * e, moving = b[1] > a[1] + 0.001 && f < 1;
-        // strain: while it is stuck the cover shakes in its seat; while it moves it grinds, lifts a little and turns
-        const strain = !moving && k < 0.95 ? 1 : 0, sh = (Math.random() - 0.5) * 0.012 * strain;
-        m.coverX = p * 1.05; m.cover.position.set(m.coverX + sh, 0.04 + (moving ? 0.012 + 0.012 * Math.sin(f * Math.PI) : 0), sh * 0.6); m.cover.rotation.set(sh * 2, p * 0.5 + sh, sh * 2);
+        if (m.open) continue;
+        if (m.anim) {   // pushed open from below by a zombie
+          const A = m.anim; A.t += dt; const k = clamp(A.t / A.dur, 0, 1), [p, moving] = travel(FAST, k);
+          m.coverX = p * 1.05; m.cover.position.set(m.coverX, 0.04 + (moving ? 0.02 : 0), 0); m.cover.rotation.set(0, p * 0.5, 0);
+          if (G && moving && Math.random() < dt * 14) G.gore.dust.burst(m.x + m.coverX - 0.3, 0.05, m.z, U, 1, 0.3, 1.4, 70, 0.12, 0.3, 0.5, 1.1);
+          if (k >= 1) finish(m, true); continue;
+        }
+        const was = m.prog;
+        if (m.held) m.prog = Math.min(1, m.prog + dt / 6.5);   // about 6.5 seconds of holding E from start to end
+        else if (m.prog > 0) { let fl = 0; for (const c of CP) if (m.prog >= c) fl = c; m.prog = Math.max(fl, m.prog - dt * 0.25); }
+        if (m.prog <= 0 && !m.held) continue;
+        const [p, moving] = travel(SLOW, m.prog), mv = m.held && m.prog > was && moving, strain = m.held && !mv && m.prog < 0.99;
+        const sh = strain ? (Math.random() - 0.5) * 0.014 : 0; m.coverX = p * 1.05;
+        m.cover.position.set(m.coverX + sh, 0.04 + (mv ? 0.012 + 0.01 * Math.sin(m.prog * 40) : 0), sh * 0.6); m.cover.rotation.set(sh * 2, p * 0.5 + sh, sh * 2);
         if (G) {
-          const pos = { x: m.x + m.coverX, y: 0.1, z: m.z };
-          if (moving && Math.random() < dt * 14) { G.gore.dust.burst(pos.x - 0.3, 0.05, pos.z, U, 1, 0.3, 1.4, 70, 0.12, 0.3, 0.5, 1.1); G.gore.sparks.burst(pos.x - 0.45, 0.03, pos.z, U, 1, 1, 3, 80, 0.008, 0.016, 0.1, 0.3); }
-          const pushIdx = k < 0.1 ? 0 : k < 0.3 ? 1 : k < 0.56 ? 2 : k < 0.88 ? 3 : 4;   // the start of each new push: a grinding sound, a jolt, a grunt of effort
-          if (!A.fast && pushIdx !== A.push) { A.push = pushIdx; if (pushIdx > 0) { G.audio.play('scrape', { vol: 0.8, pos, jitter: true, rate: 0.9 + Math.random() * 0.2 }); const d = Math.hypot(G.player.x - m.x, G.player.z - m.z); if (d < 4) G.shake(0.35, 0.03); } }
-          if (A.below && A.push === 0 && Math.random() < dt * 6) G.gore.dust.burst(m.x, CEIL - 0.1, m.z, new THREE.Vector3(0, -1, 0), 1, 0.2, 0.8, 60, 0.1, 0.2, 0.5, 1);   // grit falls on you while you push from below
+          m.sndT = (m.sndT || 0) - dt; const pos = { x: m.x + m.coverX, y: 0.1, z: m.z };
+          if (mv) {
+            if (Math.random() < dt * 16) { G.gore.dust.burst(pos.x - 0.3, 0.05, pos.z, U, 1, 0.3, 1.4, 70, 0.12, 0.3, 0.5, 1.1); G.gore.sparks.burst(pos.x - 0.45, 0.03, pos.z, U, 1, 1, 3, 80, 0.008, 0.016, 0.1, 0.3); }
+            if (m.sndT <= 0) { m.sndT = 0.9; G.audio.play('scrape', { vol: 0.85, pos, jitter: true, rate: 0.9 + Math.random() * 0.2 }); }
+            if (Math.hypot(G.player.x - m.x, G.player.z - m.z) < 4) G.shake(0.08, 0.02);
+          } else if (strain && m.sndT <= 0) {   // stuck: the iron groans against its seat while you push
+            m.sndT = 0.7; G.audio.play('clank', { vol: 0.45, pos, jitter: true, rate: 0.55 + Math.random() * 0.15 }); if (Math.hypot(G.player.x - m.x, G.player.z - m.z) < 4) G.shake(0.2, 0.03);
+            if (m.below) G.gore.dust.burst(m.x, CEIL - 0.1, m.z, new THREE.Vector3(0, -1, 0), 2, 0.2, 0.8, 60, 0.1, 0.2, 0.5, 1);   // grit falls on your face
+          }
         }
-        if (k >= 1) {
-          m.anim = null; m.open = true; m.coverX = 1.05; m.cover.position.set(1.05, 0.04, 0); m.cover.rotation.set(0, 0.5, 0);
-          if (G) { G.audio.play(A.fast ? 'crash' : 'smash', { vol: A.fast ? 0.7 : 0.55, pos: { x: m.x + 1, y: 0.2, z: m.z }, rate: A.fast ? 1.2 : 1.5 }); G.gore.dust.burst(m.x + 1.0, 0.1, m.z, U, 8, 1, 4, 80, 0.3, 0.7, 0.6, 1.4); G.zombies.noise(m.x, m.z, 14); }
-          if (m.onOpen) { const f2 = m.onOpen; m.onOpen = null; f2(); }
-        }
+        if (m.prog >= 1) finish(m, false);
       }
+      for (const m of this.manholes) m.held = false;
     },
-    closeManholes() { for (const m of this.manholes) { m.open = false; m.anim = null; m.coverX = 0; m.cover.position.set(0, 0.04, 0); m.cover.rotation.set(0, 0, 0); m.onOpen = null; } },
+    closeManholes() { for (const m of this.manholes) { m.open = false; m.anim = null; m.prog = 0; m.coverX = 0; m.cover.position.set(0, 0.04, 0); m.cover.rotation.set(0, 0, 0); m.onOpen = null; } },
 
     // ---------------------------------------------------------------- storm drains
     drainsBuild() {
@@ -179,13 +197,12 @@ export function installSewer(World) {
       for (const z of [-36, -24, -8, 8, 24, 36]) for (const sx of [-1, 1]) { pts.push([sx * 12.85, z, 0]); pts.push([sx * 17.15, z + 5, 0]); }
       for (const x of [-36, -24, -8, 8, 24, 36]) for (const sz of [-1, 1]) { pts.push([x, sz * 12.85, 1]); pts.push([x + 5, sz * 17.15, 1]); }
       for (const [x, z, axis] of pts) {
-        const hx = axis ? 0.5 : 0.28, hz = axis ? 0.28 : 0.5;
+        const hx = axis ? 0.5 : 0.34, hz = axis ? 0.34 : 0.5;
         if (this.fixtureNear(x, z, hx + 0.5, hz + 0.5) || Math.abs(x) > 44 || Math.abs(z) > 44) continue;
         if (!this.propFree(x, z, hx, hz, 0.3, 0.05, 1)) continue;
-        // (the sidewalks of the blocks are 0.1 high; the grate is in the road beside them)
+        // (the sidewalks of the blocks are 0.1 high; the grate is in the road beside them) a dark recess, and your rusty grate picture on top of it
         this.box('dark', x, 0.012, z, hx * 2 + 0.06, 0.024, hz * 2 + 0.06, { collide: false });
-        for (let i = -3; i <= 3; i++) { if (axis) this.box('metal', x + i * 0.14, 0.02, z, 0.045, 0.02, hz * 2, { collide: false }); else this.box('metal', x, 0.02, z + i * 0.14, hx * 2, 0.02, 0.045, { collide: false }); }
-        this.box('metal', x, 0.017, z, axis ? hx * 2 + 0.08 : 0.04, 0.012, axis ? 0.04 : hz * 2 + 0.08, { collide: false });
+        const gg = new THREE.PlaneGeometry(1.0, 0.68); gg.rotateX(-Math.PI / 2); if (!axis) gg.rotateY(Math.PI / 2); gg.translate(x, 0.027, z); this.batch('grate').push(gg);
         this.drains.push({ x, z, axis, wet: 0 }); this.fixture(x, z, 0.8);
       }
     },
@@ -208,43 +225,69 @@ export function installSewer(World) {
 
     // ---------------------------------------------------------------- the dying survivor
     buildSurvivor() {
-      const std = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }), grp = new THREE.Group();
+      const std = (c, r = 0.85, m = 0, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...o }), grp = new THREE.Group();
       const X = -1.1, Z = -46.85; grp.position.set(X, SY, Z); this.group.add(grp);
-      const skin = std(0xb98e72, 0.7), jacket = std(0x3b4a34, 0.95), pants = std(0x5a5240, 0.95), boot = std(0x1a1512, 0.7), dark = std(0x171a18, 0.8), blood = new THREE.MeshStandardMaterial({ color: 0x4a0508, roughness: 0.25, metalness: 0 });
-      const mesh = (geo, mat, x, y, z, p = grp) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; p.add(o); return o; };
-      // sitting against the wall (the wall is behind him, towards -z), legs stretched out in front
-      mesh(new THREE.BoxGeometry(0.46, 0.2, 0.3), pants, 0, 0.16, 0.2);                                              // hips
-      for (const s of [-1, 1]) { mesh(new THREE.BoxGeometry(0.17, 0.17, 0.52), pants, 0.12 * s, 0.1, 0.58); mesh(new THREE.BoxGeometry(0.15, 0.15, 0.5), pants, 0.12 * s + 0.03 * s, 0.09, 1.06); mesh(new THREE.BoxGeometry(0.17, 0.12, 0.3), boot, 0.15 * s, 0.08, 1.4); }
+      const skin = std(0xb78668, 0.62, 0, { emissive: 0x1a0a06, emissiveIntensity: 0.3 }), skinDark = std(0x8e6048, 0.7), jacket = std(0x2f3a2c, 0.95), jacket2 = std(0x3d4a36, 0.95), pants = std(0x4d4636, 0.95), boot = std(0x15110e, 0.55, 0.1), dark = std(0x16191a, 0.75), webbing = std(0x4a5236, 0.95), steel = std(0x555a60, 0.35, 0.9);
+      const blood = std(0x4a0508, 0.18, 0, { transparent: true, opacity: 0.95 }), bloodDry = std(0x2a0304, 0.5), sclera = std(0xd9d2c4, 0.3), iris = std(0x3a2a1a, 0.3), hair = std(0x2a1d14, 0.9), lip = std(0x7a4a44, 0.5), teeth = std(0xcfc6a8, 0.4);
+      const mesh = (geo, mat, x, y, z, p = grp, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; o.receiveShadow = true; p.add(o); return o; };
+      const cap = (r, l) => new THREE.CapsuleGeometry(r, l, 5, 12), sph = (r, sx = 1, sy = 1, sz = 1) => { const g = new THREE.SphereGeometry(r, 20, 16); g.scale(sx, sy, sz); return g; };
+      // sitting against the wall (it is behind him, towards -z), legs stretched out in front, one knee a little bent
+      mesh(cap(0.13, 0.24), pants, 0, 0.16, 0.18, grp, 0, 0, Math.PI / 2);                                              // hips
+      for (const s of [-1, 1]) {
+        const th = mesh(cap(0.085, 0.36), pants, 0.12 * s, 0.1, 0.55 - (s > 0 ? 0.02 : 0), grp, Math.PI / 2 - (s > 0 ? 0.18 : 0), 0, 0);   // thighs
+        mesh(cap(0.07, 0.36), pants, 0.13 * s + (s > 0 ? 0.04 : 0), 0.085 + (s > 0 ? 0.05 : 0), 0.98 + (s > 0 ? 0.0 : 0.02), grp, Math.PI / 2 - (s > 0 ? 0.1 : 0), 0, 0);   // shins
+        mesh(sph(0.075, 1, 0.8, 1), dark, 0.12 * s, 0.1, 0.78);   // knee pads
+        mesh(new THREE.BoxGeometry(0.115, 0.1, 0.27), boot, 0.13 * s + (s > 0 ? 0.04 : 0), 0.07 + (s > 0 ? 0.05 : 0), 1.3); mesh(new THREE.BoxGeometry(0.12, 0.03, 0.29), dark, 0.13 * s + (s > 0 ? 0.04 : 0), 0.02 + (s > 0 ? 0.05 : 0), 1.3); mesh(new THREE.BoxGeometry(0.1, 0.01, 0.1), webbing, 0.13 * s + (s > 0 ? 0.04 : 0), 0.125 + (s > 0 ? 0.05 : 0), 1.22);   // boots with soles and laces
+      }
       const torso = new THREE.Group(); torso.position.set(0, 0.26, 0.12); torso.rotation.x = -0.12; grp.add(torso);
-      mesh(new THREE.BoxGeometry(0.5, 0.6, 0.28), jacket, 0, 0.3, 0, torso); mesh(new THREE.BoxGeometry(0.46, 0.34, 0.06), dark, 0, 0.34, 0.16, torso);   // chest rig
-      for (const x of [-0.12, 0, 0.12]) mesh(new THREE.BoxGeometry(0.08, 0.12, 0.05), std(0x2a2c22), x, 0.28, 0.2, torso);
-      const wound = new THREE.Mesh(new THREE.CircleGeometry(0.15, 16), blood); wound.position.set(0.06, 0.08, 0.146); wound.scale.set(1.1, 1.3, 1); torso.add(wound);   // the stomach wound, soaked through the jacket
-      const head = new THREE.Group(); head.position.set(0, 0.7, 0.02); torso.add(head); head.rotation.set(0.1, 0, 0.35);
-      mesh(new THREE.SphereGeometry(0.115, 14, 12), skin, 0, 0.1, 0, head); mesh(new THREE.SphereGeometry(0.12, 14, 8, 0, TAU, 0, 1.2), std(0x2a1c12, 0.95), 0, 0.12, -0.012, head);   // head + short hair
-      mesh(new THREE.BoxGeometry(0.06, 0.07, 0.05), skin, 0, -0.01, 0.0, head); mesh(new THREE.BoxGeometry(0.22, 0.02, 0.01), blood, 0, 0.0, 0.106, head); mesh(new THREE.BoxGeometry(0.03, 0.12, 0.012), blood, 0.04, 0.0, 0.11, head);   // neck, blood on the mouth / chin
-      const eyes = []; for (const s of [-1, 1]) { const e = mesh(new THREE.SphereGeometry(0.013, 8, 6), dark, 0.04 * s, 0.12, 0.106, head); eyes.push(e); }
-      const armL = new THREE.Group(); armL.position.set(-0.3, 0.52, 0); torso.add(armL); mesh(new THREE.BoxGeometry(0.12, 0.36, 0.12), jacket, 0, -0.18, 0, armL); const foreL = new THREE.Group(); foreL.position.set(0, -0.36, 0); armL.add(foreL); mesh(new THREE.BoxGeometry(0.1, 0.3, 0.1), jacket, 0, -0.15, 0, foreL); mesh(new THREE.BoxGeometry(0.09, 0.09, 0.07), skin, 0, -0.33, 0, foreL);
-      const armR = new THREE.Group(); armR.position.set(0.3, 0.52, 0); torso.add(armR); mesh(new THREE.BoxGeometry(0.12, 0.36, 0.12), jacket, 0, -0.18, 0, armR); const foreR = new THREE.Group(); foreR.position.set(0, -0.36, 0); armR.add(foreR); mesh(new THREE.BoxGeometry(0.1, 0.3, 0.1), jacket, 0, -0.15, 0, foreR); mesh(new THREE.BoxGeometry(0.09, 0.09, 0.07), skin, 0, -0.33, 0, foreR);
+      mesh(cap(0.19, 0.3), jacket, 0, 0.28, 0, torso); mesh(sph(0.21, 1.15, 0.85, 0.85), jacket, 0, 0.5, 0, torso);   // chest and shoulders
+      mesh(new THREE.BoxGeometry(0.4, 0.34, 0.07), jacket2, 0, 0.36, 0.16, torso); for (const x of [-0.13, 0, 0.13]) { mesh(new THREE.BoxGeometry(0.1, 0.13, 0.05), webbing, x, 0.28, 0.21, torso); mesh(new THREE.BoxGeometry(0.1, 0.02, 0.055), dark, x, 0.345, 0.213, torso); }   // plate carrier vest with magazine pouches
+      mesh(new THREE.BoxGeometry(0.36, 0.05, 0.3), webbing, 0, 0.04, 0, torso);   // belt
+      mesh(new THREE.TorusGeometry(0.09, 0.03, 8, 16), jacket, 0, 0.66, 0, torso, Math.PI / 2, 0, 0);   // collar
+      for (const s of [-1, 1]) mesh(sph(0.08), steel, 0.2 * s, 0.6, 0, torso).scale.set(1, 0.4, 1);     // shoulder buckles
+      const wound = mesh(sph(0.13, 1, 1.25, 0.15), blood, 0.07, 0.1, 0.16, torso), gauze = mesh(new THREE.BoxGeometry(0.17, 0.15, 0.02), std(0xcfc8b8, 0.9), 0.07, 0.11, 0.185, torso, 0, 0, 0.3); mesh(new THREE.BoxGeometry(0.1, 0.1, 0.012), blood, 0.08, 0.11, 0.2, torso, 0, 0, 0.3);   // the stomach wound under a bloody dressing
+      for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(0.012, 0.2 + Math.random() * 0.15, 0.01), blood, -0.02 + i * 0.05, -0.03, 0.2, torso);   // blood running down the front
+      const neck = mesh(new THREE.CylinderGeometry(0.052, 0.06, 0.12, 12), skin, 0, 0.7, 0.02, torso);
+      const head = new THREE.Group(); head.position.set(0, 0.78, 0.03); torso.add(head); head.rotation.set(0.1, 0, 0.35);
+      mesh(sph(0.108, 0.92, 1.12, 1.0), skin, 0, 0.1, 0, head); mesh(sph(0.075, 1.1, 0.65, 0.9), skin, 0, 0.0, 0.035, head);   // skull, jaw
+      mesh(sph(0.02, 1, 1.2, 1.5), skin, 0, 0.075, 0.104, head, 0.5, 0, 0);       // nose
+      for (const s of [-1, 1]) { mesh(sph(0.026, 0.5, 1, 0.8), skin, 0.1 * s, 0.09, 0, head); mesh(sph(0.021, 1, 0.9, 0.6), sclera, 0.04 * s, 0.115, 0.094, head); mesh(sph(0.011), iris, 0.04 * s, 0.113, 0.108, head); mesh(sph(0.026, 1.05, 0.55, 0.75), skinDark, 0.04 * s, 0.13, 0.096, head); mesh(sph(0.026, 1.1, 0.4, 0.7), skin, 0.04 * s, 0.1, 0.095, head); mesh(new THREE.BoxGeometry(0.04, 0.008, 0.01), hair, 0.04 * s, 0.15, 0.104, head, 0, 0, -0.15 * s); }   // ears, eyes (heavy lids), brows
+      mesh(sph(0.1, 1.0, 0.8, 1.02), hair, 0, 0.16, -0.012, head); mesh(sph(0.105, 1, 0.5, 1), skinDark, 0, 0.0, 0.03, head).scale.set(1, 0.3, 1);                    // short hair, stubble
+      mesh(new THREE.BoxGeometry(0.05, 0.01, 0.01), lip, 0, 0.02, 0.1, head); mesh(new THREE.BoxGeometry(0.03, 0.006, 0.006), teeth, 0, 0.026, 0.103, head);       // mouth, a flash of teeth
+      mesh(new THREE.BoxGeometry(0.012, 0.09, 0.006), blood, 0.015, -0.03, 0.105, head); mesh(sph(0.012, 1, 1.4, 0.4), blood, 0.015, -0.075, 0.105, head);       // blood from the corner of his mouth and down his chin
+      mesh(new THREE.BoxGeometry(0.05, 0.07, 0.006), blood, -0.05, 0.17, 0.092, head, 0, 0, 0.5); mesh(new THREE.BoxGeometry(0.08, 0.02, 0.008), bloodDry, 0.0, 0.17, 0.095, head);   // a cut on the forehead
+      const eyes = head.children.filter((c) => c.material === iris);
+      const mkArm = (s) => {
+        const arm = new THREE.Group(); arm.position.set(0.28 * s, 0.56, 0); torso.add(arm); mesh(cap(0.058, 0.26), jacket, 0, -0.17, 0, arm); mesh(sph(0.065), jacket, 0, 0.0, 0, arm);
+        const fore = new THREE.Group(); fore.position.set(0, -0.34, 0); arm.add(fore); mesh(cap(0.05, 0.22), jacket, 0, -0.13, 0, fore); mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 12), webbing, 0, -0.27, 0, fore);   // forearm and a cuff
+        mesh(sph(0.052, 1, 0.9, 1.1), skin, 0, -0.34, 0, fore);   // the hand: palm + four fingers + thumb
+        for (let i = 0; i < 4; i++) mesh(cap(0.011, 0.045), skin, (i - 1.5) * 0.019, -0.4, 0.008, fore, 0.2 + (i === 1 ? -0.05 : 0), 0, 0); mesh(cap(0.012, 0.04), skin, 0.045 * s, -0.33, 0.015, fore, 0, 0, 0.6 * s);
+        return { arm, fore };
+      };
+      const L = mkArm(-1), R = mkArm(1), armL = L.arm, foreL = L.fore, armR = R.arm, foreR = R.fore;
+      mesh(sph(0.05, 1, 0.7, 1), blood, 0, -0.34, 0.02, foreL);   // his left hand is pressed over the wound and is covered in blood
       armL.rotation.set(-0.7, 0, 0.2); foreL.rotation.set(-1.9, 0.5, 0);      // the left hand is pressed against the stomach
       armR.rotation.set(0.1, 0, -0.35); foreR.rotation.set(-0.15, 0, 0);      // the right arm hangs beside him on the floor
-      // what he left lying around: a pistol, an empty magazine, a dead torch with a cracked lens, a canvas bag
-      mesh(new THREE.BoxGeometry(0.2, 0.05, 0.1), dark, 0.55, 0.03, 0.55).rotation.y = 0.6; mesh(new THREE.BoxGeometry(0.06, 0.1, 0.03), dark, 0.75, 0.03, 0.8).rotation.y = 1.1;
-      mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), std(0x2a2a2e, 0.4, 0.6), -0.6, 0.03, 0.6).rotation.z = Math.PI / 2; mesh(new THREE.BoxGeometry(0.4, 0.18, 0.28), std(0x4a4a34, 1), -0.75, 0.09, 0.2);
+      // his things: a dropped pistol, a helmet, a canvas pack, an empty magazine, a dead torch
+      const gun = new THREE.Group(); gun.position.set(0.55, 0.0, 0.55); gun.rotation.y = 0.6; grp.add(gun); mesh(new THREE.BoxGeometry(0.2, 0.045, 0.034), dark, 0, 0.03, 0, gun); mesh(new THREE.BoxGeometry(0.04, 0.1, 0.03), dark, -0.07, -0.01, 0, gun, 0, 0, 0.2); mesh(new THREE.BoxGeometry(0.1, 0.012, 0.03), steel, 0.02, 0.058, 0, gun);
+      mesh(sph(0.15, 1, 0.75, 1.1), std(0x3d4636, 0.7, 0.1), 0.95, 0.1, -0.15).rotation.y = 0.4; mesh(new THREE.BoxGeometry(0.4, 0.22, 0.3), std(0x3e4a34, 1), -0.8, 0.11, 0.2); mesh(new THREE.BoxGeometry(0.36, 0.03, 0.26), webbing, -0.8, 0.23, 0.2);
+      mesh(new THREE.BoxGeometry(0.06, 0.1, 0.03), dark, 0.75, 0.03, 0.8, grp, 0, 1.1, 0); mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 10), steel, -0.6, 0.03, 0.6, grp, 0, 0, Math.PI / 2);
       // blood: a pool that keeps growing and a long smear where he dragged himself to the wall
-      const poolMat = new THREE.MeshStandardMaterial({ map: artTex('decals/blood_pool.webp'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.1, metalness: 0 });
+      const poolMat = new THREE.MeshStandardMaterial({ map: artTex('decals/blood_pool.webp'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.1, metalness: 0 }); liquefy(poolMat, 1.4);
       const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), poolMat); pool.rotation.x = -Math.PI / 2; pool.position.set(X + 0.15, SY + 0.03, Z + 0.55); pool.scale.set(0.9, 0.9, 1); pool.renderOrder = 2; this.group.add(pool);
       const smearMat = new THREE.MeshStandardMaterial({ map: artTex('decals/blood_smear_0.webp'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.2 });
       for (const [dx, dz, w, rot] of [[0.6, 2.6, 2.6, 1.57 + 0.1], [-0.2, 3.2, 1.8, 1.57 - 0.15]]) { const sm = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.7), smearMat); sm.rotation.set(-Math.PI / 2, 0, rot); sm.position.set(X + dx, SY + 0.032, Z + dz - 0.6); sm.renderOrder = 2; this.group.add(sm); }
-      const lamp = this.lamp(X + 0.9, SY + 0.35, Z + 1.0, { color: 0xffb060, power: 0.6, range: 9, flicker: 'dying', glow: 0.9 });
-      // (the torch is the light source: a lantern on the floor beside him)
+      const lamp = this.lamp(X + 0.9, SY + 0.35, Z + 1.0, { color: 0xffb060, power: 0.35, range: 7, flicker: 'dying', glow: 0.7 });
       mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.2, 10), std(0x3a2e1c, 0.6, 0.5), 0.9, 0.1, 1.0); mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }), 0.9, 0.22, 1.0);
-      this.survivor = { grp, torso, head, armL, armR, foreL, foreR, eyes, pool, state: 'alive', t: 0, talked: false, x: X, z: Z + 0.7, lamp, breath: 0, poolK: 0.7, dlg: null };
+      this.survivor = { grp, torso, head, armL, armR, foreL, foreR, eyes, pool, state: 'alive', t: 0, talked: false, x: X, z: Z + 0.7, lamp, breath: 0, poolK: 0.7, dlg: null, voice: null };
+      // the voice: if you have saved the ElevenLabs recording as audio/survivor.mp3 he speaks it for real (the subtitles follow it); otherwise he coughs his way through the typed lines
+      if (typeof Audio !== 'undefined') { try { const a = new Audio(); a.preload = 'auto'; a.addEventListener('canplaythrough', () => { this.survivor.voice = a; }, { once: true }); a.addEventListener('error', () => { this.survivor.voice = null; }); a.src = 'audio/survivor.mp3'; } catch (e) { /* no voice file */ } }
       this.fixture(X, Z + 1, 1.8);
     },
     survivorInteractable(P) { const S = this.survivor; return S && S.state === 'alive' && !S.dlg && P.y < -2 && Math.hypot(P.x - S.x, P.z - S.z) < 3.2 ? S : null; },
     startDialogue() {
       const S = this.survivor, G = this.game; if (!S || S.dlg || S.state !== 'alive') return;
-      S.dlg = { i: 0, k: 0, wait: 0.6, html: '', done: false, skip: false, after: 0 }; S.talked = true; G.player.frozenT = 1e6; G.player.faceTarget = { x: S.x, z: S.z, y: SY + 0.8 };
+      S.dlg = { i: 0, k: 0, wait: 0.6, html: '', done: false, skip: false, after: 0, voice: S.voice, started: false }; S.talked = true; G.player.frozenT = 1e6; G.player.faceTarget = { x: S.x, z: S.z, y: SY + 0.8 };
     },
     skipDialogue() { const S = this.survivor; if (S && S.dlg && !S.dlg.done) S.dlg.skip = true; },
     updateSurvivor(dt, t) {
@@ -255,6 +298,16 @@ export function installSewer(World) {
       S.pool.scale.set(S.poolK, S.poolK, 1);
       const D = S.dlg; if (!D) { return; }
       if (D.done) { D.after -= dt; if (D.after <= 0) { G.hud.subtitle('', ''); S.dlg = null; } return; }
+      if (D.voice) {   // the real voice: the subtitles follow the recording, character by character, and he dies when it ends
+        const v = D.voice; if (!D.started) { D.started = true; v.currentTime = 0; v.volume = clamp((G.save && G.save.volume !== undefined ? G.save.volume : 0.8) * 1.1, 0, 1); v.play().catch(() => { D.voice = null; }); }
+        if (D.skip) { try { v.pause(); } catch (e) { /* */ } v.currentTime = v.duration || 0; }
+        const dur = v.duration || 12, prog = D.skip ? 1 : clamp(v.currentTime / dur * 1.06, 0, 1), FULL = SURVIVOR_SCRIPT.map((t) => t.t || t.note || '').join(''), n = Math.floor(prog * FULL.length);
+        let html = '', used = 0; for (const tk of SURVIVOR_SCRIPT) { const str = tk.t || tk.note; if (!str) continue; const take = Math.max(0, Math.min(str.length, n - used)); if (take <= 0) break; html += tk.note ? '<i style="color:#9a8a6a;font-size:24px">' + str.slice(0, take) + '</i>' : str.slice(0, take); used += str.length; }
+        if (S.state === 'alive' && v.currentTime > 0 && Math.sin(S.t * 6) > 0.97) S.torso.rotation.x = -0.25;   // each cough and breath shakes him
+        G.hud.subtitle('DYING SURVIVOR', html); S.torso.rotation.x = lerpTo(S.torso.rotation.x, -0.12, dt * 3);
+        if (v.ended || prog >= 1 && v.currentTime >= dur - 0.05) { D.done = true; D.after = 3.2; S.state = 'dead'; G.hud.subtitle('', '<i style="color:#9a8a6a;font-size:24px">He is gone.</i>'); G.player.frozenT = 0.6; G.onSurvivorDied && G.onSurvivorDied(); }
+        return;
+      }
       const SC = SURVIVOR_SCRIPT;
       if (D.wait > 0) { D.wait -= dt; } else if (D.i >= SC.length) {   // the last word is out: a long breath, and he is gone
         D.done = true; D.after = 3.2; S.state = 'dead'; G.audio.play('lastbreath', { vol: 0.8, jitter: false, pos: { x: S.x, y: SY + 0.6, z: S.z }, ref: 6 });
