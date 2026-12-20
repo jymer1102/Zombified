@@ -16,7 +16,7 @@ export const aliveCap = (l) => 6 + Math.ceil(l * 0.8);
 export const BOSS_NAME = { 5: 'The Butcher', 10: 'The Warden', 15: 'The Gravedigger', 20: 'The Reaper', 25: 'The Unforsaken' };
 export const bossName = (l) => BOSS_NAME[l] || 'The Boss';
 // hit points: wave 5 = 1500 ... wave 20 = 2400 (was 3600 ... 5400); the final boss keeps its 9000
-export const bossHp = (level) => (level >= MAX_LEVEL ? 9000 : 1200 + level * 60);
+export const bossHp = (level) => (level >= MAX_LEVEL ? 20000 : 1200 + level * 60);   // (The Unforsaken: 20,000, it used to be 9,000 and died in about a minute)
 
 // Zombie variants. A new kind of enemy shows up every 5 waves (6, 11, 16, 21, right after each boss) and the earlier ones keep coming.
 //   walker  - the basic zombie
@@ -27,7 +27,7 @@ export const bossHp = (level) => (level >= MAX_LEVEL ? 9000 : 1200 + level * 60)
 //   howler  - its scream sends every zombie nearby into a rage: kill it first (they only show up from wave 23)
 //   crawler - crawls on eight limbs, low to the ground and a little faster than a walker (wave 3)
 //   sewer   - lives in the sewers under the street and climbs up the ladders and out of the manholes (wave 4)
-//   spitter - spits acid from a distance: keep moving, or take cover
+//   spitter - spits acid from a distance: keep moving, or take cover (from wave 7, and common)
 // Mutations (a knife, a riot shield) are on top of that and start at KNIFE_FROM / SHIELD_FROM.
 export const VARIANTS = {
   walker: { from: 1, label: 'WALKER' },
@@ -38,7 +38,7 @@ export const VARIANTS = {
   bloater: { from: 11, label: 'BOMBER', hint: 'BOMBERS: DYNAMITE STRAPPED ON, THEY BLOW UP WITHIN 3 FEET OF YOU' },
   leaper: { from: 16, label: 'LEAPER', hint: 'LEAPERS: WHEN THEY CROUCH, MOVE!' },
   howler: { from: 23, label: 'HOWLER', hint: 'HOWLERS ENRAGE THE HORDE: KILL THEM FIRST' },
-  spitter: { from: 21, label: 'SPITTER', hint: 'SPITTERS: KEEP MOVING OR TAKE COVER' },
+  spitter: { from: 7, label: 'SPITTER', hint: 'SPITTERS: KEEP MOVING OR TAKE COVER' },
 };
 /** the variants that are new on exactly this wave (they are announced and the first zombies of the wave are of these kinds) */
 export const newVariants = (l) => Object.keys(VARIANTS).filter((k) => VARIANTS[k].from === l && l > 1);
@@ -46,7 +46,7 @@ export const newVariants = (l) => Object.keys(VARIANTS).filter((k) => VARIANTS[k
 export function spawnMix(l) {
   const mix = { walker: Math.max(4, 10 - (l - 1) * 0.25) };
   const add = (k, base, per, cap) => { if (l >= VARIANTS[k].from) mix[k] = Math.min(cap, base + (l - VARIANTS[k].from) * per); };
-  add('crawler', 2, 0.15, 3.5); add('sewer', 1.6, 0.12, 3); add('brute', 2, 0.2, 4); add('runner', 2, 0.2, 4); add('bloater', 1.5, 0.2, 3); add('leaper', 1.5, 0.2, 3); add('howler', 1, 0.15, 2); add('spitter', 1.2, 0.15, 2.5);
+  add('crawler', 2, 0.15, 3.5); add('sewer', 1.6, 0.12, 3); add('brute', 2, 0.2, 4); add('runner', 2, 0.2, 4); add('bloater', 1.5, 0.2, 3); add('leaper', 1.5, 0.2, 3); add('howler', 1, 0.15, 2); add('spitter', 2.2, 0.2, 5);
   return mix;
 }
 
@@ -93,3 +93,15 @@ export const BOSS_SPECIAL = {
   gravedigger: { name: 'TUNNEL', cd: 11, popDist: 3.05 },          // digs down, comes up 10 feet behind you
   reaper: { name: 'DEATH CLOUD', cd: 8, dps: 10, secs: 3 },         // a black cloud from the mouth: 10 damage a second for 3 seconds
 };
+
+// ---------------------------------------------------------------------------------------------------------------- difficulty modes
+// hp / speed / dmg: zombie multipliers. sense: how far zombies see and hear you. lose: how long they keep tracking you after losing you. quota / cap: how many zombies a wave has / how many are alive at once.
+// ambient: the general light of the night (sun, moon, sky) - 0 = pitch black except for the flashlight, the street lamps and car lights. fog: fog density. glow: zombies are lit up a little so you can see them.
+// ammo: how much the ammo pick-ups give. grain / vignette: the film grain and dark edges of the picture. flash: how bright the flashlight is.
+export const DIFFICULTY = {
+  easy: { label: 'EASY', info: 'Fewer and weaker zombies that notice you late. A brighter night, and the zombies glow a little so you can see them.', hp: 0.75, speed: 0.9, dmg: 0.7, sense: 0.7, lose: 0.6, quota: 0.8, cap: 0.8, ambient: 1.8, fog: 0.6, glow: 1, ammo: 1.25, grain: 0.6, vignette: 0.7, flash: 1.3 },
+  normal: { label: 'NORMAL', info: 'The game as it was made.', hp: 1, speed: 1, dmg: 1, sense: 1, lose: 1, quota: 1, cap: 1, ambient: 1, fog: 1, glow: 0, ammo: 1, grain: 1, vignette: 1, flash: 1 },
+  hard: { label: 'HARD', info: 'Tougher, faster zombies that see and hear you from further away, more of them, a darker night and less ammo.', hp: 1.3, speed: 1.1, dmg: 1.3, sense: 1.4, lose: 1.6, quota: 1.2, cap: 1.2, ambient: 0.65, fog: 1.2, glow: 0, ammo: 0.85, grain: 1.2, vignette: 1.2, flash: 1 },
+  nightmare: { label: 'NIGHTMARE', info: 'No light at all except your flashlight, the street lamps and the car lights. Zombies are much tougher, hit hard and always know where you are: you are never hidden. Little ammo.', hp: 1.7, speed: 1.2, dmg: 1.6, sense: 1.9, lose: 3, quota: 1.4, cap: 1.4, ambient: 0, fog: 1.7, glow: 0, ammo: 0.7, grain: 1.7, vignette: 1.6, flash: 0.9, seen: true },   // seen: you are NEVER hidden, every zombie always knows where you are (crouching, darkness, walls: nothing hides you)
+};
+export const DIFF_ORDER = ['easy', 'normal', 'hard', 'nightmare'];
