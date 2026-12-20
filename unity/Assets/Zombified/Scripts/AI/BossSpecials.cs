@@ -231,12 +231,12 @@ public class BossSpecials : MonoBehaviour
     /// <summary>10 damage every second for 3 seconds (armor does not help against gas)</summary>
     IEnumerator Poison()
     {
-        if (HitFeedbackManager.Instance != null) HitFeedbackManager.Instance.ShowPopup("DEATH CLOUD: 10 DAMAGE A SECOND", new Color(0.6f, 0.7f, 0.5f));
         for (int i = 0; i < 3; i++)
         {
             yield return new WaitForSeconds(1f);
             if (GameManager.Instance == null || GameManager.Instance.isGameOver) yield break;
             GameManager.Instance.TakeDamage(10, true);
+            if (HitFeedbackManager.Instance != null) HitFeedbackManager.Instance.ShowPopup("-10", new Color(0.66f, 0.85f, 0.56f));
         }
     }
 
