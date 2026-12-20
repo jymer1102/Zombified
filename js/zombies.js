@@ -11,7 +11,7 @@ const TIERS = {
   regular: { hp: 100, scale: 1.0, speed: 2.6, dmg: 12, reach: 1.9, tint: [1.0, 1.0, 1.0] },
   strong: { hp: 240, scale: 1.2, speed: 3.0, dmg: 22, reach: 2.0, tint: [0.82, 0.88, 0.82] },    // the brute
   boss: { hp: 1500, scale: 1.7, speed: 3.2, dmg: 38, reach: 3.0, tint: [0.78, 0.66, 0.68] },     // waves 5 / 10 / 15 / 20 (the real hit points come from bossHp(): 1500 ... 2400)
-  titan: { hp: 9000, scale: 3.6, speed: 1.9, dmg: 45, reach: 6.2, tint: [0.7, 0.58, 0.6] },        // wave 25, The Unforsaken: slow, huge, every hit takes 45
+  titan: { hp: 20000, scale: 3.3, speed: 2.55, dmg: 50, reach: 6.2, tint: [0.62, 0.5, 0.52] },     // wave 25, The Unforsaken: a huge armoured beast, always locked on to you, every hit takes 50
 };
 // Variants of the regular zombie (see VARIANTS in config.js). hp / speed / dmg are multipliers, scale stretches the model, tint colours the skin, eye is the colour of the glowing eyes
 // (so you can tell what is coming at you in the dark).
@@ -44,9 +44,9 @@ const EMERGE_KF = [
   [0.90, -0.12, 0.55, -0.1, -1.3, 0.15, -1.3, -0.15, -0.3, -0.3, -0.7, 0.6, -0.4, 0.4],
   [1.00, 0.0, 0.3, 0.1, -1.36, 0.14, -1.36, -0.14, -0.38, -0.25, 0, 0, 0, 0],
 ];
-const SPECIAL_STATES = ['leapwind', 'leap', 'howl', 'spit', 'recover', 'ladder', 'bthrow', 'bnet', 'bcloud', 'bdig', 'bunder', 'bpop'];
-const NOFLINCH = ['ladder', 'bunder', 'bdig', 'bpop'];   // (climbing a ladder or digging: a hit does not knock it out of it)
-const MAX_ALIVE_OF = { bloater: 3, leaper: 3, howler: 2, spitter: 2 };   // so one kind can not fill the whole wave
+const SPECIAL_STATES = ['burn', 'tsmash', 'leapwind', 'leap', 'howl', 'spit', 'recover', 'ladder', 'bthrow', 'bnet', 'bcloud', 'bdig', 'bunder', 'bpop'];
+const NOFLINCH = ['burn', 'ladder', 'bunder', 'bdig', 'bpop'];   // (climbing a ladder or digging: a hit does not knock it out of it)
+const MAX_ALIVE_OF = { bloater: 3, leaper: 3, howler: 2, spitter: 4 };   // so one kind can not fill the whole wave
 // Hit boxes are attached to the animated skeleton (head, torso, every arm and leg segment), in the local space of each bone, so they follow the model exactly
 // whether it is walking, leaning into an attack or lying on the ground. Zone names match the weapon table.
 const bone = (o, zone, c, h) => ({ o, zone, b: { x0: c[0] - h[0], x1: c[0] + h[0], y0: c[1] - h[1], y1: c[1] + h[1], z0: c[2] - h[2], z1: c[2] + h[2] } });
@@ -139,7 +139,9 @@ export class Zombie {
     this.yaw = rand(0, TAU); this.baseSpeed = T.speed * K.speed * (this.tier === 'titan' ? 1 : rand(0.88, 1.18) * (1 + Math.min(0.3, 0.012 * (lv - 1)))); this.speed = this.baseSpeed; this.baseDmg = this.dmg = Math.round(T.dmg * K.dmg); this.reach = T.reach;
     this.rage = 0; this.enraged = false; this.wdT = 0; this.wdX = this.p.x; this.wdZ = this.p.z; this.stuck = 0; this.unstick = 0; this.unstickSide = 1; this.clearT = 0; this.clearOk = false; this.abCd = rand(0.3, 1.2);   // abilities are ready soon after it has climbed out of the ground
     this.poseLast = ''; this.stateT = 0; this.poseType = ''; this.poseK = 0; this.leapV = null; this.eyeBase = K.eye; this.eyeMat.color.setHex(K.eye); this.knife = false; this.shieldHp = 0; this.knifeMesh.visible = false; this.shieldMesh.visible = false; this.smashing = false; this.smashT = 0; this.carCd = 5; this.grab = null; this.ripT = 0; this.stuckT = 0; this.carClimb = null; this.carChk = rand(0, 0.3);
+    { const D = this.g.diff; if (D) { this.hp = this.maxhp = Math.max(1, Math.round(this.hp * D.hp)); this.baseSpeed *= D.speed; this.speed = this.baseSpeed; this.baseDmg = this.dmg = Math.max(1, Math.round(this.baseDmg * D.dmg)); this.skin.emissive.setHex(D.glow ? 0x5a2018 : 0x000000); this.skin.emissiveIntensity = D.glow ? 0.55 : 0; } }   // (difficulty: Easy / Normal / Hard / Nightmare)
     const sc = T.scale, ks = K.scale; this.model.scale.set((tier === 'strong' ? 1.32 : sc) * ks[0], (tier === 'strong' ? 1.2 : sc) * ks[1], (tier === 'strong' ? 1.25 : sc) * ks[2]); this.sc = sc * Math.max(ks[0], ks[2]) ** 0.5;
+    if (tier === 'titan') { this.model.scale.set(sc * 1.5, sc * 0.88, sc * 1.45); this.sc = sc * 1.2; }   // a big bulky beast, wide and heavy, not a tall zombie
     const k = rand(0, 1); this.skin.color.setRGB(T.tint[0] * K.tint[0] * (0.8 + 0.3 * k), T.tint[1] * K.tint[1] * (0.85 + 0.2 * k), T.tint[2] * K.tint[2] * (0.8 + 0.3 * k));
     this.model.rotation.set(0, 0, 0); this.model.position.set(0, 0, 0); this.head.visible = true; this.model.visible = true; this.eyes.visible = true;
     // random look: skin tone, shirt, jeans, hair, wounds. Everything is a shared material so this is free.
@@ -194,7 +196,7 @@ export class Zombie {
 
   die(h) {
     const g = this.g; this.sinkFlag = this.state === 'emerge'; this.carClimb = null; this.state = 'dead'; this.deadT = 0; this.climb = null; this.eyes.visible = false; this.winding = false;
-    const head = h.zone === 'head' && !h.explosion; g.onKill(this, head);
+    const head = h.zone === 'head' && !h.explosion; if (!this.burned) g.onKill(this, head);   // (a zombie that burns up in the sunrise is not a kill)
     g.audio.play('zdeath', { vol: 0.9, pos: { x: this.p.x, y: 1.2, z: this.p.z }, rate: this.tier === 'titan' ? 0.45 : this.tier === 'boss' ? 0.7 : 1 });
     if (this.grab && this.grab.car && this.grab.car.state === 'carried') { g.world.releaseCar(this.grab.car); } this.grab = null; this.smashing = false;
     if (this.tier === 'titan') { g.shake(2.2, 0.05); g.gore.dust.burst(this.p.x, 0.3, this.p.z, new THREE.Vector3(0, 1, 0), 18, 2, 9, 80, 1, 2.4, 1.2, 2.4); }
@@ -215,9 +217,10 @@ export class Zombie {
     if (P.revealT > 0 && dist <= P.revealR) return true;
     // crouched (or prone) with the flashlight off: nobody notices you unless they are within 10 feet (3.05 m) and can see you
     if (P.stance > 0 && !P.lampOn) return dist <= STEALTH_RANGE && (dist < 1.2 || g.world.los(ex, ey, ez, P.x, P.eyeY, P.z));
-    let hear = 8; if (P.sprinting) hear = 17; else if (P.stance > 0) hear = 2.5; else if (!P.moving) hear = 2.5; if (P.lampOn) hear += 3;
+    const DS = g.diff ? g.diff.sense : 1;
+    let hear = 8; if (P.sprinting) hear = 17; else if (P.stance > 0) hear = 2.5; else if (!P.moving) hear = 2.5; if (P.lampOn) hear += 3; hear *= DS;
     if (dist <= hear) return true;
-    let sight = 24; if (P.stance > 0) sight = lerp(4, 10, clamp(P.light, 0, 1));
+    let sight = 24; if (P.stance > 0) sight = lerp(4, 10, clamp(P.light, 0, 1)); sight *= DS;
     if (dist > sight) return false;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw); const ang = Math.acos(clamp((dx * fx + dz * fz) / (dist || 1), -1, 1)); if (ang > 60 * DEG) return false;
     return g.world.los(ex, ey, ez, P.x, P.eyeY, P.z);
@@ -274,10 +277,11 @@ export class Zombie {
       case 'spit': this.updateSpit(dt); break;
       case 'bthrow': this.updateBThrow(dt); break; case 'bnet': this.updateBNet(dt); break; case 'bcloud': this.updateBCloud(dt); break;
       case 'bdig': this.updateBDig(dt); break; case 'bunder': this.updateBUnder(dt); break; case 'bpop': this.updateBPop(dt); break;
-      case 'ladder': this.updateLadder(dt); break;
+      case 'ladder': this.updateLadder(dt); break; case 'burn': this.updateBurn(dt); break; case 'tsmash': this.updateTSmash(dt); break;
     }
     // collisions, separation, floor
-    if (!this.climb && this.state !== 'bunder' && this.state !== 'ladder') { if (this.tier === 'titan') g.world.resolve(this.p, 1.0, this.p.y, 3.0, 1.7, true); else g.world.resolve(this.p, Math.min(0.38 * this.sc, 0.4), this.p.y, (this.crawling ? 0.95 : 1.9) * this.sc, 0.38, !!this.carClimb); }   // (a boss on its hands and knees fits under the lintel of a door)   // the titan steps over props and ignores cars (it bumps them instead)
+    if (!this.climb && this.state !== 'bunder' && this.state !== 'ladder' && !(this.p.y < -0.3 && this.floor >= 0)) {   // (underground on the street: the sewer walls must not push it around, that is what sent the Gravedigger to the same far corner every time)
+    if (this.tier === 'titan') g.world.resolve(this.p, 1.0, this.p.y, 3.0, 1.7, true); else g.world.resolve(this.p, Math.min(0.38 * this.sc, 0.4), this.p.y, (this.crawling ? 0.95 : 1.9) * this.sc, 0.38, !!this.carClimb); }   // (a boss on its hands and knees fits under the lintel of a door)   // the titan steps over props and ignores cars (it bumps them instead)
     if (this.tier === 'titan') this.bumpCars();
     this.p.x = clamp(this.p.x, -47, 47); this.p.z = clamp(this.p.z, -47, 47);
     this.bleedT -= dt; if (this.hp < this.maxhp * 0.55 && this.walkT > 0.3 && this.bleedT <= 0) { this.bleedT = rand(0.6, 1.1); g.gore.splat({ x: this.p.x, y: this.p.y, z: this.p.z }, { x: 0, y: 1, z: 0 }, rand(0.15, 0.35), true); }
@@ -431,7 +435,7 @@ export class Zombie {
     } else if (d <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 1.6 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
     if (this.abCd <= 0 && this.ability(d)) return;
     this.carChk -= dt; if (this.carChk <= 0 && this.floor === 0) { this.carChk = 0.2; this.tryClimb(); }
-    if (this.lost > (stealthy ? 6 : 16)) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
+    if (this.lost > (stealthy ? 6 : 16) * (g.diff ? g.diff.lose : 1)) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
   }
   updateAttack(dt) {
     if (this.kind === 'bloater') { this.state = 'chase'; this.winding = false; return; }   // a bomber never attacks: it goes off
@@ -467,23 +471,41 @@ export class Zombie {
     const w = this.g.world; for (const c of w.carList) { if (c.state !== 'rest' || c.cd > 0) continue; const dx = c.x - this.p.x, dz = c.z - this.p.z; if (dx * dx + dz * dz < 3.3 * 3.3) w.bumpCar(c, dx, dz, 1, 0.55); }
   }
   updateTitan(dt) {
-    const g = this.g, P = g.player, w = g.world; if (this.sensed) this.lost = 0; else this.lost += dt;
-    this.carCd -= dt; const tx = this.sensed ? P.x : (this.lk ? this.lk.x : P.x), tz = this.sensed ? P.z : (this.lk ? this.lk.z : P.z), dP = Math.hypot(P.x - this.p.x, P.z - this.p.z);
+    const g = this.g, P = g.player, w = g.world;
+    // THE UNFORSAKEN IS ALWAYS LOCKED ON TO YOU: it never loses you, never wanders, never goes to investigate a noise
+    this.sensed = true; this.lost = 0; this.lk = { x: P.x, z: P.z };
+    const f = this.hp / this.maxhp, ph = f < 0.33 ? 3 : f < 0.66 ? 2 : 1;   // three phases: it gets faster and uses its attacks more often as it is hurt
+    if (ph !== this.tPhase) { if (this.tPhase) this.titanEnrage(ph); this.tPhase = ph; }
+    this.speed = this.baseSpeed * (ph === 1 ? 1 : ph === 2 ? 1.12 : 1.25);
+    this.carCd -= dt; this.smashCd = (this.smashCd === undefined ? 5 : this.smashCd) - dt; const dP = Math.hypot(P.x - this.p.x, P.z - this.p.z), tx = P.x, tz = P.z;
     // 1) the player hides in a building: walk up to its wall, roar for 5 seconds, then rip the whole thing off
     const B = P.alive !== false ? w.buildingAt(P.x, P.z, -0.2) : null;
-    if (B && (this.sensed || this.lost < 8)) {
+    if (B) {
       const qx = clamp(this.p.x, B.x0, B.x1), qz = clamp(this.p.z, B.z0, B.z1), dB = Math.hypot(qx - this.p.x, qz - this.p.z);
       if (dB <= 4.6) { this.state = 'rip'; this.ripT = 5; this.ripB = B; this.ripPuff = 0; g.hud.banner('IT IS TEARING THE BUILDING APART - GET OUT!', 4.8, '#ff6a2a', true); g.audio.play('roar', { vol: 1, jitter: false, rate: 0.6 }); return; }
       this.chaseTo(tx, tz, this.speed, dt, true); return;
     }
-    // 2) throw a car at a player who is out in the open
-    if (this.carCd <= 0 && dP > 9 && dP < 42 && this.sensed) {
-      let best = null, bd = 1e9; for (const c of w.carList) { if (c.state !== 'rest') continue; const d = Math.hypot(c.x - this.p.x, c.z - this.p.z); if (d < 20 && d < bd) { bd = d; best = c; } }
-      if (best) { this.grab = { car: best, phase: 'walk', t: 0 }; this.state = 'grab'; return; } this.carCd = 3;
+    // 2) THE GROUND SMASH: it slams both fists into the ground and a crack runs across the street to you (30 damage unless you are in the air when it reaches you)
+    if (this.smashCd <= 0 && dP > 5 && dP < 38 && P.floor === 0) { this.state = 'tsmash'; this.smashing = true; this.smashT = 0; this.smashWind = 1.1; this.fired = false; this.smashCd = [7.5, 5.5, 4][ph - 1] + Math.random() * 2; g.audio.play('roar', { vol: 1, jitter: false, rate: 0.5, pos: { x: this.p.x, y: 4, z: this.p.z } }); return; }
+    // 3) throw a car at a player who is out in the open (any car, also the wrecks lying around: it never runs out)
+    if (this.carCd <= 0 && dP > 8 && dP < 44) {
+      let best = null, bd = 1e9; for (const c of w.carList) { if (c.state !== 'rest' && c.state !== 'wreck') continue; const d = Math.hypot(c.x - this.p.x, c.z - this.p.z) + (c.state === 'wreck' ? 6 : 0); if (d < 30 && d < bd) { bd = d; best = c; } }
+      if (best) { this.grab = { car: best, phase: 'walk', t: 0 }; this.state = 'grab'; return; } this.carCd = 2;
     }
     this.chaseTo(tx, tz, this.speed, dt, true);
-    if (dP <= this.reach && this.sensed && Math.abs(P.y - this.p.y) < 3 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
-    if (this.lost > 8) { this.state = 'investigate'; this.wander.x = tx; this.wander.z = tz; this.noiseT = 0; }
+    if (dP <= this.reach && Math.abs(P.y - this.p.y) < 3 && this.canHit()) { this.state = 'attack'; this.winding = false; return; }
+  }
+  /** the Unforsaken is enraged (at 2/3 and 1/3 of its life): a roar, and zombies crawl out of the ground around you */
+  titanEnrage(ph) {
+    const g = this.g; g.hud.banner(ph === 2 ? 'THE UNFORSAKEN IS ENRAGED' : 'THE UNFORSAKEN IS FURIOUS', 3.5, '#ff3a1a', true); g.audio.play('roar', { vol: 1, jitter: false, rate: 0.45 }); g.shake(1.8, 0.1);
+    this.carCd = Math.min(this.carCd, 1.5); this.smashCd = Math.min(this.smashCd, 2.5); this.flinchImmune = 99;
+    for (let i = 0; i < 3 + ph * 2; i++) g.zombies.spawn('regular');
+  }
+  /** the ground smash: wind up (the arms go up), slam (a shockwave runs along the ground at you), recover */
+  updateTSmash(dt) {
+    const g = this.g, P = g.player; this.faceTo(P.x, P.z, dt * 2); this.smashT += dt; this.walkT = 0; this.smashing = true;
+    if (!this.fired && this.smashT >= this.smashWind + 0.12) { this.fired = true; g.bossfx.shockwave(this); }
+    if (this.smashT >= this.smashWind + 1.0) { this.smashing = false; this.state = 'chase'; this.atkCd = 1; }
   }
   updateRip(dt) {
     const g = this.g, P = g.player, B = this.ripB; this.faceTo(B.cx, B.cz, dt);
@@ -494,7 +516,7 @@ export class Zombie {
     if (this.ripT <= 0) { g.world.ripBuilding(B, this.p.x, this.p.z); this.state = 'chase'; this.carCd = Math.min(this.carCd, 2); }
   }
   updateGrab(dt) {
-    const g = this.g, P = g.player, w = g.world, G = this.grab; if (!G || !G.car || (G.car.state !== 'rest' && G.car.state !== 'carried')) { this.grab = null; this.state = 'chase'; this.carCd = 4; return; }
+    const g = this.g, P = g.player, w = g.world, G = this.grab; if (!G || !G.car || (G.car.state !== 'rest' && G.car.state !== 'wreck' && G.car.state !== 'carried')) { this.grab = null; this.state = 'chase'; this.carCd = 4; return; }
     const c = G.car, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     if (G.phase === 'walk') { this.steer(c.x, c.z, this.speed * 1.2, dt, null); this.faceTo(c.x, c.z, dt); G.t += dt; if (Math.hypot(c.x - this.p.x, c.z - this.p.z) < 3.8 || G.t > 9) { if (G.t > 9) { this.grab = null; this.state = 'chase'; this.carCd = 5; return; } G.phase = 'lift'; G.t = 0; G.x0 = c.x; G.z0 = c.z; w.grabCar(c, this); g.audio.play('crash', { vol: 0.7, pos: { x: c.x, y: 1, z: c.z }, rate: 0.7 }); } return; }
     this.faceTo(P.x, P.z, dt); G.t += dt;
@@ -505,7 +527,7 @@ export class Zombie {
     } else if (G.phase === 'throw') {
       if (!G.thrown) { c.x = hx; c.z = hz; c.y = 6.4; w.syncCar(c); }
       if (G.t >= 0.3 && !G.thrown) { G.thrown = true; const lead = 0.5; w.throwCar(c, P.x + (P.vx || 0) * lead, P.z + (P.vz || 0) * lead, P.y + 0.8, 27); g.audio.play('whoosh', { vol: 1, pos: { x: c.x, y: 6, z: c.z } }); g.shake(0.5, 0.1); }
-      if (G.t >= 0.85) { this.grab = null; this.state = 'chase'; this.carCd = 8 + Math.random() * 5; }
+      if (G.t >= 0.85) { this.grab = null; this.state = 'chase'; this.carCd = (this.tPhase === 3 ? 2.5 : this.tPhase === 2 ? 3.5 : 5) + Math.random() * 2; }
     }
   }
   updateDead(dt) {
@@ -526,7 +548,7 @@ export class Zombie {
   animate(dt) {
     this.attackT = Math.max(0, this.attackT - dt); this.flinch = Math.max(0, this.flinch - dt * 3.2);
     const sp = this.walkT, stride = clamp(sp / 3.2, 0, 1); if (sp > 0.15) this.phase += (1.6 + sp * 1.7) * dt; this.idleT = (this.idleT || 0) + dt; const it = this.idleT;
-    const sw = Math.sin(this.phase) * 0.66 * stride, k1 = Math.max(0, Math.sin(this.phase + 1.2)) * 0.87 * stride, k2 = Math.max(0, Math.sin(this.phase + 1.2 + Math.PI)) * 0.87 * stride;
+    const sw = Math.sin(this.phase) * 0.5 * stride, k1 = Math.max(0, Math.sin(this.phase + 1.2)) * 0.8 * stride, k2 = Math.max(0, Math.sin(this.phase + 1.2 + Math.PI)) * 0.8 * stride;   // (a shorter stride: at 0.66 the legs went far too wide apart)
     this.thigh[0].rotation.x = sw; this.shin[0].rotation.x = k1; this.thigh[1].rotation.x = -sw; this.shin[1].rotation.x = k2;
     const atk = this.attackT > 0 ? Math.sin((1 - this.attackT / 0.9) * Math.PI) : 0, sway = Math.sin(it * 1.7 + this.phase) * 0.12;
     const ap = -1.36 - 0.38 * atk + sway * 0.6;
@@ -665,7 +687,7 @@ export class ZombieManager {
     hints.forEach((h, i) => setTimeout(() => { if (g.state === 'play' && g.level === lvl && g.phase === 'night' && !g.over) g.hud.popup('NEW: ' + h, '#ff9a40', 3.2); }, 2800 + i * 2000));
   }
   spawner(dt) {
-    const g = this.g, lvl = g.level, maxAlive = Math.min(aliveCap(lvl), g.quality.maxAlive), alive = this.aliveCount;
+    const g = this.g, lvl = g.level, maxAlive = Math.min(Math.round(aliveCap(lvl) * (g.diff ? g.diff.cap : 1)), g.quality.maxAlive), alive = this.aliveCount;
     if (g.phase !== 'night' || g.intro) return;   // (nothing spawns while you are still down in the sewer with the survivor)
     // every 5th wave: once the quota is dead the boss comes, announced by a message and a far-off roar (wave 25: The Unforsaken)
     if (isBossLevel(lvl) && this.bossStarted) {
@@ -691,7 +713,8 @@ export class ZombieManager {
   }
   /** morning: whatever is left of the night burns up in the sunlight */
   dawnBurn() {
-    const U = new THREE.Vector3(0, 1, 0); for (const z of this.list) { if (!z.alive) continue; this.g.gore.fire.burst(z.p.x, z.p.y + 0.6, z.p.z, U, 6, 1, 3, 30, 0.3, 0.7, 0.4, 0.9); this.g.gore.smoke.burst(z.p.x, z.p.y + 1, z.p.z, U, 6, 0.6, 1.8, 30, 0.3, 0.7, 1, 2); z.state = 'gone'; z.group.visible = false; z.carClimb = null; }
+    // morning: whatever is left of the night catches fire in the sunlight, runs around in a panic, blackens, and collapses (no more poof)
+    for (const z of this.list) { if (!z.alive) continue; if (z.state === 'emerge') { z.state = 'gone'; z.group.visible = false; continue; } z.startBurning(); }
     this.boss = false; this.bossStarted = false; this.clearSpits();
   }
   /** a howler's scream: every zombie within range is enraged (faster for a while) and knows where you are */
