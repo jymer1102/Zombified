@@ -209,7 +209,7 @@ BUILD.butcher = (z) => {
   for (let i = 0; i < 2; i++) objs.push(add(cyl(0.075, 0.085, 0.36, 10), std(0xdcdcd2, 0.45), z.shin[i], 0, -0.22, 0));
   objs.push(add(tor(0.035, 0.007, 10), steel, z.torso, 0.2, 0.02, 0.06, 0, Math.PI / 2, 0)); objs.push(add(cyl(0.006, 0.006, 0.17, 5), steel, z.torso, 0.2, -0.08, 0.06));
   // THE CLEAVER, upright in the right hand: heavy rectangular blade, a hole near the spine, an edge dark with blood
-  const cl = new THREE.Group(); z.fore[1].add(cl); objs.push(cl);
+  const cl = new THREE.Group(); z.fore[1].add(cl); objs.push(cl); z.cos.butcher.cleaver = cl;   // (bossfx.js copies this one when he throws it, and hides it while it is in the air)
   add(box(0.036, 0.036, 0.17), wood, cl, 0, -0.36, 0.0);
   add(box(0.04, 0.04, 0.014), steel, cl, 0, -0.36, 0.088); add(box(0.04, 0.04, 0.014), steel, cl, 0, -0.36, -0.088);
   add(box(0.012, 0.19, 0.34), steel, cl, 0, -0.37, 0.265);
@@ -328,15 +328,49 @@ APPLY.reaper = (z) => {
 };
 
 BUILD.titan = (z) => {
-  const objs = [], horn = std(0x2a2420, 0.5, 0.3), iron = std(0x2d2f33, 0.45, 0.85);
+  // THE UNFORSAKEN: a hulking beast in black iron war armour. Horned, spiked helm over a glowing, burning face; a massive ridged breastplate with a molten crack down it;
+  // huge spiked shoulder plates; chains, a skull belt and a torn cloak; riveted gauntlets and greaves with knee spikes; the whole thing scarred and rusted.
+  const objs = [], horn = std(0x2a2420, 0.5, 0.3), iron = std(0x1b1d21, 0.42, 0.9), rust = std(0x4a2a18, 0.7, 0.5), steel = std(0x555a62, 0.3, 0.95), cloth = std(0x3a0d0d, 0.95, 0, { side: THREE.DoubleSide }), bone = std(0xcfc6a8, 0.6), lava = std(0xff3a10, 0.4, 0, { emissive: 0xff2a00, emissiveIntensity: 1.6 });
+  const spike = (r, h, seg = 7) => geo(`spk${r},${h}`, () => { const g = new THREE.ConeGeometry(r, h, seg); g.translate(0, h / 2, 0); return g; });
+  // --- the helm: a heavy iron dome with a brow, a crest of spikes and two great curved horns
+  objs.push(add(sph(0.215, 1.05, 0.8, 1.12, 14), iron, z.head, 0, 0.17, -0.015)); objs.push(add(box(0.3, 0.05, 0.1), iron, z.head, 0, 0.12, 0.17)); objs.push(add(box(0.04, 0.16, 0.05), iron, z.head, 0, 0.06, 0.2));   // dome, brow ridge, nose guard
+  for (let i = 0; i < 5; i++) objs.push(add(spike(0.03, 0.2 - Math.abs(i - 2) * 0.03), steel, z.head, 0, 0.3 - Math.abs(i - 2) * 0.01, -0.17 + i * 0.075, 0.2 * (i - 2) * 0.3, 0, 0));
   for (const s of [-1, 1]) {
-    objs.push(add(geo('horn', () => { const g = new THREE.ConeGeometry(0.07, 0.5, 8); g.translate(0, 0.25, 0); return g; }), horn, z.head, 0.1 * s, 0.24, -0.02, 0.2, 0, -s * 0.7));
-    objs.push(add(cyl(0.085, 0.085, 0.07, 10), iron, z.fore[s < 0 ? 0 : 1], 0, -0.26, 0));        // shackles
-    for (let i = 0; i < 4; i++) objs.push(add(tor(0.035, 0.009, 8), iron, z.fore[s < 0 ? 0 : 1], 0.02 * s, -0.33 - i * 0.045, -0.02 * i, 0, i % 2 ? 0 : Math.PI / 2, 0));
+    objs.push(add(geo('horn2', () => { const g = new THREE.ConeGeometry(0.075, 0.62, 10); g.translate(0, 0.31, 0); return g; }), horn, z.head, 0.18 * s, 0.2, -0.02, 0.25, 0, -s * 1.0));
+    objs.push(add(geo('hornT', () => { const g = new THREE.ConeGeometry(0.045, 0.34, 8); g.translate(0, 0.17, 0); return g; }), horn, z.head, 0.5 * s, 0.34, -0.04, 0.15, 0, -s * 0.25));
+    objs.push(add(box(0.025, 0.1, 0.06), iron, z.head, 0.2 * s, 0.02, 0.19));   // cheek guards
   }
+  // --- the gorget (a spiked collar) and the breastplate with ridges, rivets, a glowing crack, and a skull in the middle
+  objs.push(add(tor(0.24, 0.05, 16), iron, z.torso, 0, 0.62, 0.0, Math.PI / 2, 0, 0)); for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; objs.push(add(spike(0.022, 0.14), steel, z.torso, Math.cos(a) * 0.25, 0.66, Math.sin(a) * 0.25, Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9)); }
+  objs.push(add(box(0.62, 0.52, 0.36), iron, z.torso, 0, 0.3, 0.01)); objs.push(add(box(0.5, 0.18, 0.38), rust, z.torso, 0, 0.5, 0.012)); objs.push(add(box(0.08, 0.5, 0.4), steel, z.torso, 0, 0.3, 0.012));   // plate, upper lame, centre ridge
+  for (const s of [-1, 1]) { for (let i = 0; i < 3; i++) objs.push(add(box(0.28, 0.05, 0.395), steel, z.torso, 0.17 * s, 0.17 + i * 0.12, 0.012, 0, 0, s * 0.06)); for (let i = 0; i < 5; i++) objs.push(add(sph(0.016), steel, z.torso, 0.27 * s, 0.1 + i * 0.1, 0.2)); }   // ribbed side lames, rivets
+  objs.push(add(box(0.015, 0.42, 0.41), lava, z.torso, 0.12, 0.3, 0.012, 0, 0, 0.12)); objs.push(add(box(0.012, 0.28, 0.41), lava, z.torso, -0.16, 0.34, 0.012, 0, 0, -0.2));   // the molten cracks
+  objs.push(add(sph(0.075, 0.9, 1.05, 0.75), bone, z.torso, 0, 0.32, 0.205)); objs.push(add(box(0.07, 0.03, 0.02), iron, z.torso, 0, 0.29, 0.255)); objs.push(add(spike(0.012, 0.045), bone, z.torso, 0.02, 0.255, 0.23, Math.PI, 0, 0));   // the skull on the chest
+  for (let i = 0; i < 6; i++) objs.push(add(spike(0.03, 0.22), steel, z.torso, (i - 2.5) * 0.11, 0.56 - Math.abs(i - 2.5) * 0.02, -0.19, -1.2, 0, 0));   // spikes down the back
+  // --- the pauldrons: huge spiked domes with an edge ring, and a chain across the chest
+  for (const s of [-1, 1]) {
+    const a = z.arm[s < 0 ? 0 : 1];
+    objs.push(add(sph(0.23, 1.15, 0.78, 1.15, 14), iron, a, 0.04 * s, 0.07, 0)); objs.push(add(tor(0.235, 0.035, 16), rust, a, 0.04 * s, -0.02, 0, Math.PI / 2, 0, 0.12 * s));
+    for (let i = 0; i < 3; i++) objs.push(add(spike(0.04, 0.26 - i * 0.04), steel, a, (0.08 + 0.03 * i) * s, 0.2 + i * 0.01, (i - 1) * 0.13, 0.15 * (i - 1), 0, -s * 0.45));
+    objs.push(add(cyl(0.12, 0.1, 0.07, 10), iron, a, 0, -0.45, 0));   // elbow cop
+    const f = z.fore[s < 0 ? 0 : 1];
+    objs.push(add(cyl(0.13, 0.15, 0.3, 10), iron, f, 0, -0.17, 0)); objs.push(add(cyl(0.145, 0.145, 0.04, 10), rust, f, 0, -0.04, 0)); objs.push(add(cyl(0.15, 0.15, 0.04, 10), rust, f, 0, -0.3, 0));   // gauntlet
+    for (let i = 0; i < 3; i++) objs.push(add(spike(0.022, 0.15), steel, f, 0.06 * s, -0.12 - i * 0.07, 0.1, 0, 0, -s * 1.25));
+    objs.push(add(sph(0.14, 1, 0.9, 1.05), iron, f, 0, -0.42, 0)); for (let i = 0; i < 4; i++) objs.push(add(spike(0.02, 0.07), steel, f, (i - 1.5) * 0.045, -0.43, 0.13, Math.PI / 2, 0, 0));   // armoured fist with knuckle spikes
+    for (let i = 0; i < 4; i++) objs.push(add(tor(0.035, 0.009, 8), steel, f, 0.04 * s, -0.5 - i * 0.045, -0.02 * i, 0, i % 2 ? 0 : Math.PI / 2, 0));   // chain hanging from the wrist
+    // legs: thigh plates, big knee caps with a spike, greaves
+    const t = z.thigh[s < 0 ? 0 : 1], sh = z.shin[s < 0 ? 0 : 1];
+    objs.push(add(box(0.22, 0.34, 0.2), iron, t, 0, -0.2, 0.0)); objs.push(add(sph(0.12, 1, 0.9, 1), steel, sh, 0, 0.0, 0.07)); objs.push(add(spike(0.04, 0.16), steel, sh, 0, 0.0, 0.17, Math.PI / 2, 0, 0));
+    objs.push(add(cyl(0.12, 0.14, 0.4, 10), iron, sh, 0, -0.22, 0)); objs.push(add(box(0.2, 0.1, 0.3), iron, sh, 0, -0.42, 0.06)); objs.push(add(cyl(0.135, 0.135, 0.04, 10), rust, sh, 0, -0.1, 0));
+  }
+  // --- belt: a wide iron belt with a big skull buckle, hanging chains and strips of torn red cloth, and a tattered cloak down the back
+  objs.push(add(box(0.6, 0.12, 0.34), iron, z.pelvis, 0, 0.12, 0.0)); objs.push(add(sph(0.1, 1, 1.1, 0.7), bone, z.pelvis, 0, 0.12, 0.19)); for (const s of [-1, 1]) objs.push(add(spike(0.02, 0.07), bone, z.pelvis, 0.035 * s, 0.07, 0.22, Math.PI, 0, 0));
+  for (let i = 0; i < 4; i++) { objs.push(add(box(0.1, 0.34 - (i % 2) * 0.08, 0.012), cloth, z.pelvis, (i - 1.5) * 0.14, -0.08, 0.19, 0.08, 0, (i % 2 ? 0.05 : -0.05))); objs.push(add(box(0.1, 0.4, 0.012), cloth, z.pelvis, (i - 1.5) * 0.14, -0.1, -0.19, -0.08, 0, 0.04 * (i - 1.5))); }
+  for (let i = 0; i < 5; i++) objs.push(add(tor(0.04, 0.01, 8), steel, z.pelvis, -0.25, 0.04 - i * 0.05, 0.19, 0, i % 2 ? 0 : Math.PI / 2, 0));
+  objs.push(add(box(0.7, 0.85, 0.015), cloth, z.torso, 0, 0.1, -0.205, 0.15, 0, 0));
   return objs;
 };
-APPLY.titan = (z) => { z.spikes.visible = true; };
+APPLY.titan = (z) => { z.spikes.visible = true; z.ribs.visible = false; z.eyeBase = 0xff3010; z.eyeMat.color.setHex(0xff3010); };
 
 // ----------------------------------------------------------------------------------------------------------------------------------- entry point
 /** which look does this zombie get? (kind: walker / brute / runner / bloater [the bomber] / leaper / howler / spitter / boss) */
