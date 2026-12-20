@@ -20,28 +20,45 @@ function netTexture() {
 export class BossFx {
   constructor(game) {
     this.g = game; this.list = []; this.out = [];
-    const steel = new THREE.MeshStandardMaterial({ color: 0xcfd3d8, roughness: 0.2, metalness: 0.95 }), grip = new THREE.MeshStandardMaterial({ color: 0x24160f, roughness: 0.8 }), gore = new THREE.MeshStandardMaterial({ color: 0x5a0a0c, roughness: 0.35 });
-    // a butcher's cleaver: a broad rectangular blade with a hole near the spine, a wooden handle, the blade still bloody
-    this.cleaverProto = new THREE.Group(); {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.018), steel), edge = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.025, 0.012), new THREE.MeshStandardMaterial({ color: 0xf2f4f6, roughness: 0.1, metalness: 1 })), stain = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.02), gore), hole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 10), new THREE.MeshBasicMaterial({ color: 0x050505 })), handle = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.04, 0.04), grip);
-      blade.position.x = 0.17; edge.position.set(0.17, -0.1, 0); stain.position.set(0.2, 0.0, 0); hole.rotation.x = Math.PI / 2; hole.position.set(0.3, 0.06, 0); handle.position.x = -0.085;
-      for (const m of [blade, edge, stain, hole, handle]) { m.castShadow = true; this.cleaverProto.add(m); }
-    }
-    this.netTex = netTexture(); this.netMat = new THREE.MeshBasicMaterial({ map: this.netTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: true });
+        this.netTex = netTexture(); this.netMat = new THREE.MeshBasicMaterial({ map: this.netTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: true });
     this.netGeo = new THREE.PlaneGeometry(1, 1);
   }
-  clear() { for (const p of this.list) this.g.scene.remove(p.m); this.list.length = 0; }
+  clear() { for (const p of this.list) { this.g.scene.remove(p.m); if (p.hand) p.hand.visible = true; } this.list.length = 0; }
   /** where in the world is the boss's right hand / its mouth */
   handPos(z, out) { z.fore[1].getWorldPosition(out); return out; }
   mouthPos(z, out) { z.head.getWorldPosition(out); out.y += 0.02 * z.sc; return out; }
 
   // ------------------------------------------------------------ The Butcher: the cleaver
   cleaver(z) {
-    const g = this.g, P = g.player, o = new THREE.Vector3(); this.handPos(z, o); o.y += 0.2;
-    const tx = P.x, ty = P.y + 1.15, tz = P.z, dx = tx - o.x, dy = ty - o.y, dz = tz - o.z, l = Math.hypot(dx, dy, dz) || 1, m = this.cleaverProto.clone();
+    const g = this.g, P = g.player, o = new THREE.Vector3(), hand = z.cos.butcher && z.cos.butcher.cleaver; this.handPos(z, o); o.y += 0.2;
+    const tx = P.x, ty = P.y + 1.15, tz = P.z, dx = tx - o.x, dy = ty - o.y, dz = tz - o.z, l = Math.hypot(dx, dy, dz) || 1;
+    // the thrown cleaver is an exact copy of the one in his hand (same model, same size) and the one in his hand is hidden while it is in the air
+    const m = new THREE.Group(); if (hand) { const c = hand.clone(true); c.position.set(0, 0.37, -0.265); c.rotation.set(0, 0, 0); const ws = new THREE.Vector3(); hand.getWorldScale(ws); m.add(c); m.scale.copy(ws); hand.visible = false; }
     m.position.copy(o); g.scene.add(m); const SP = 19;
-    this.list.push({ kind: 'cleaver', m, v: new THREE.Vector3(dx / l * SP, dy / l * SP, dz / l * SP), t: 0, dist: 0, bounces: 0, back: false, hit: false, boss: z, spin: 0, SP });
+    this.list.push({ kind: 'cleaver', m, hand, v: new THREE.Vector3(dx / l * SP, dy / l * SP, dz / l * SP), t: 0, dist: 0, bounces: 0, back: false, hit: false, boss: z, spin: 0, SP });
     g.audio.play('whoosh', { vol: 1, pos: { x: o.x, y: o.y, z: o.z }, rate: 0.7 });
+  }
+  // ------------------------------------------------------------ The Unforsaken: the ground smash
+  /** a crack runs across the ground from his fists to you, ripples and rubble flying along it; 30 damage if it catches you on the ground */
+  shockwave(z) {
+    const g = this.g, P = g.player, dx = P.x - z.p.x, dz = P.z - z.p.z, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l;
+    const ox = z.p.x + fx * 4.2 * z.sc / 3.3, oz = z.p.z + fz * 4.2 * z.sc / 3.3;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.15, 28), new THREE.MeshBasicMaterial({ color: 0xc2ad8c, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.set(ox, 0.07, oz); ring.scale.set(2.4, 1.2, 1); ring.rotation.z = Math.atan2(fx, fz); g.scene.add(ring);
+    this.list.push({ kind: 'wave', m: ring, ox, oz, fx, fz, d: 0, v: 17, maxD: Math.min(52, l + 14), hit: false, step: 0, t: 0, boss: z });
+    g.audio.play('crash', { vol: 1, pos: { x: ox, y: 0.3, z: oz }, rate: 0.5 }); g.audio.play('smash', { vol: 1, pos: { x: ox, y: 0.3, z: oz }, rate: 0.4 }); g.shake(1.6, 0.1);
+    g.gore.emerge(ox, oz, 2.4, true); g.gore.crackAt(ox, oz, 4.5);
+  }
+  updateWave(f, dt, P) {
+    const g = this.g, U = UP; f.t += dt; f.d += f.v * dt; const x = f.ox + f.fx * f.d, z = f.oz + f.fz * f.d, px = -f.fz, pz = f.fx;
+    f.m.position.set(x, 0.07, z); f.m.material.opacity = 0.5 * Math.max(0, 1 - f.d / f.maxD);
+    while (f.step * 1.5 < f.d) {   // a new crack in the ground every 1.5 m, with a bigger one now and then, rubble and dust thrown up across the width of the wave
+      f.step++; const cx = f.ox + f.fx * f.step * 1.5, cz = f.oz + f.fz * f.step * 1.5; g.gore.crackAt(cx + px * (Math.random() - 0.5) * 1.4, cz + pz * (Math.random() - 0.5) * 1.4, 2.2 + Math.random() * 2.2);
+      for (let j = -2; j <= 2; j++) { const wx = cx + px * j * 0.9, wz = cz + pz * j * 0.9; g.gore.dust.burst(wx, 0.1, wz, U, 1, 1, 4, 70, 0.6, 1.4, 0.6, 1.3); if (Math.random() < 0.6) g.gore.rubble.burst(wx, 0.1, wz, U, 3, 3, 8, 60, 0.04, 0.11, 0.7, 1.4); }
+      const dd = Math.hypot(P.x - cx, P.z - cz); g.shake(0.35 * Math.max(0, 1 - dd / 26), 0.08); if (f.step % 2 === 0) g.audio.play('rumble', { vol: 0.5, pos: { x: cx, y: 0.3, z: cz }, rate: 0.9, jitter: true });
+    }
+    const along = (P.x - f.ox) * f.fx + (P.z - f.oz) * f.fz, perp = Math.abs((P.x - f.ox) * px + (P.z - f.oz) * pz);
+    if (!f.hit && !g.over && perp < 2.4 && Math.abs(along - f.d) < 1.9 && P.y < 0.9) { f.hit = true; g.hurtPlayer(30, x, z); g.shake(1.2, 0.15); g.hud.popup('THE GROUND SHOOK: -30', '#ffb070'); P.vy = Math.max(P.vy || 0, 5.5); P.grounded = false; }   // (jump when it reaches you and it passes under you)
+    return f.d > f.maxD;
   }
   // ------------------------------------------------------------ The Warden: the net
   net(z) {
@@ -62,17 +79,17 @@ export class BossFx {
     const g = this.g, P = g.player, w = g.world;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const f = this.list[i]; f.t += dt; let dead = false;
-      if (f.kind === 'cleaver') dead = this.updateCleaver(f, dt, P, w);
+      if (f.kind === 'wave') dead = this.updateWave(f, dt, P); else if (f.kind === 'cleaver') dead = this.updateCleaver(f, dt, P, w);
       else if (f.kind === 'net') dead = this.updateNet(f, dt, P, w);
       else dead = this.updateCloud(f, dt, P, w);
-      if (dead) { if (f.m) g.scene.remove(f.m); this.list.splice(i, 1); }
+      if (dead) { if (f.m) g.scene.remove(f.m); if (f.hand) f.hand.visible = true; this.list.splice(i, 1); }   // (the cleaver is back in his hand)
     }
   }
   /** is the player's body (a vertical capsule) within r of this point? */
   touches(p, r, P) { return !this.g.over && (P.x - p.x) ** 2 + (P.z - p.z) ** 2 < r * r && p.y > P.y - 0.15 && p.y < P.eyeY + 0.25; }
 
   updateCleaver(f, dt, P, w) {
-    const g = this.g, m = f.m, p = m.position, step = f.SP * dt; f.spin += dt * 24; m.rotation.set(0, 0, f.spin); m.rotation.y = Math.atan2(f.v.x, f.v.z) + Math.PI / 2 + 1.1;
+    const g = this.g, m = f.m, p = m.position, step = f.SP * dt; f.spin += dt * 20; m.lookAt(p.x + f.v.x, p.y + f.v.y, p.z + f.v.z); m.rotateX(f.spin);
     if (f.back) {   // on its way home: it homes in on the Butcher's hand
       const b = f.boss, h = this.handPos(b, new THREE.Vector3()); const dx = h.x - p.x, dy = h.y - p.y, dz = h.z - p.z, l = Math.hypot(dx, dy, dz) || 1;
       if (l < 1.0 || !b.alive) return true; f.v.set(dx / l * f.SP, dy / l * f.SP, dz / l * f.SP);
@@ -102,7 +119,7 @@ export class BossFx {
     // the cloud: a lot of black puffs along its length
     const q = g.gore.q.particles; if (g.gore.cloud) g.gore.cloud.burst(p.x, p.y, p.z, UP, Math.max(2, Math.round(7 * q)), 0, 1.2, 180, f.r * 0.9, f.r * 1.7, 0.9, 1.7);
     if (!f.hit && !g.over && (P.x - p.x) ** 2 + (P.z - p.z) ** 2 < (f.r + 0.4) ** 2 && p.y > P.y - 1.2 && p.y < P.eyeY + 1.2) {
-      f.hit = true; P.poisonT = BOSS_SPECIAL.reaper.secs + 0.02; P.poisonDps = BOSS_SPECIAL.reaper.dps; P.poisonTick = 1; g.hud.popup('DEATH CLOUD: ' + BOSS_SPECIAL.reaper.dps + ' DAMAGE A SECOND', '#9aa88a', 2.6); g.audio.play('cough', { vol: 0.8 }); g.shake(0.4, 0.08);
+      f.hit = true; P.poisonT = BOSS_SPECIAL.reaper.secs + 0.02; P.poisonDps = BOSS_SPECIAL.reaper.dps; P.poisonTick = 1; g.audio.play('cough', { vol: 0.8 }); g.shake(0.4, 0.08);
     }
     return f.t > 2.8 || !w.los(ox, oy, oz, p.x, p.y, p.z);
   }
