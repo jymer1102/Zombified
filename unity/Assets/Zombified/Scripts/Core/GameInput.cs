@@ -34,6 +34,7 @@ public static class GameInput
     public static bool GrenadeDown => Down(Key.Q);
     public static bool FlashlightDown => Down(Key.F);
     public static bool InteractDown => Down(Key.E);
+    public static bool InteractHeld => Held(Key.E);
     public static bool PauseDown => Down(Key.Escape);
     public static bool Weapon1Down => Down(Key.Digit1);
     public static bool Weapon2Down => Down(Key.Digit2);
@@ -58,6 +59,7 @@ public static class GameInput
     public static bool GrenadeDown => Input.GetKeyDown(KeyCode.Q);
     public static bool FlashlightDown => Input.GetKeyDown(KeyCode.F);
     public static bool InteractDown => Input.GetKeyDown(KeyCode.E);
+    public static bool InteractHeld => Input.GetKey(KeyCode.E);
     public static bool PauseDown => Input.GetKeyDown(KeyCode.Escape);
     public static bool Weapon1Down => Input.GetKeyDown(KeyCode.Alpha1);
     public static bool Weapon2Down => Input.GetKeyDown(KeyCode.Alpha2);
