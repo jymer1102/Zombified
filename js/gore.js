@@ -1,7 +1,7 @@
 // Blood, gore, bullet impacts, explosions. Uses instanced shader particles + pooled decals.
 import * as THREE from 'three';
 import { rand, pick, clamp, TAU } from './util.js';
-import { artTex } from './art.js';
+import { liquefy, artTex } from './art.js';
 
 const VERT = `
 uniform vec3 camRight; uniform vec3 camUp; uniform float stretch;
@@ -111,7 +111,7 @@ export class Gore {
     const art = (name, rough, normal) => { const m = dm(artTex('decals/' + name + '.webp'), rough); if (normal) { m.normalMap = artTex('decals/' + name + '_n.jpg', { srgb: false }); m.normalScale = new THREE.Vector2(0.9, 0.9); } return m; };
     const bloodMats = []; for (let i = 0; i < 5; i++) bloodMats.push(art('blood_' + i, 0.2, true)); for (let i = 0; i < 3; i++) bloodMats.push(art('blood_wall_' + i, 0.2, true));
     this.blood = new DecalRing(scene, q.decals, bloodMats); this.holes = new DecalRing(scene, 90, [dm(S.hole, 0.9)]);
-    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [art('blood_pool', 0.1, true)]); this.cracks = new DecalRing(scene, 28, [art('crack_0', 1, false)]);
+    this.scorches = new DecalRing(scene, 10, [dm(S.scorch, 1)]); this.poolRing = new DecalRing(scene, 18, [art('blood_pool', 0.1, true)]); this.poolRing.mats.forEach((mm) => liquefy(mm, 1.4)); this.cracks = new DecalRing(scene, 28, [art('crack_0', 1, false)]);
     this.runsRing = new DecalRing(scene, 36, [art('blood_drip_0', 0.4, false), art('blood_drip_1', 0.4, false)]); this.arcs = new DecalRing(scene, 14, [art('blood_arc_0', 0.4, false)]); this.runs = [];
     // blood droplets: not a flat round dot but a lumpy, slightly pointed drop (dark rim, lighter wet middle) ...
     const dropCv = document.createElement('canvas'); dropCv.width = dropCv.height = 64; {
@@ -167,10 +167,13 @@ export class Gore {
 
   // ---------- decals ----------
   splat(p, n, size, force) {
-    if (!force && this.budget <= 0) return; this.budget--;
+    if (!force && this.budget <= 0) return;
+    if (Math.abs(n.y) < 0.3 && this.world && this.world.fitOnWall) { const f = this.world.fitOnWall(p, n, size, size, 0); if (f === 0) return; size *= f; }   // blood on a wall only where there is wall under all of it
+    this.budget--;
     const wall = Math.abs(n.y) < 0.5, v = wall ? 5 + Math.floor(Math.random() * 3) : Math.floor(Math.random() * 5);
     this.blood.spawn(p, n, size * rand(0.85, 1.2), size, v, Math.abs(n.y) > 0.85 ? rand(0, TAU) : rand(-0.3, 0.3));
-    if (n.y > 0.85 && size >= 0.3) { this.addWet(p.x, p.y, p.z, size * 0.5); if (size >= 0.55 && p.y < 0.2) this.flowToDrain(p, size); if (p.y > 0.12 && size >= 0.25) this.edgeDrip(p.x, p.y, p.z, Math.min(1.5, size * 1.4)); }
+    if (n.y > 0.85 && size >= 0.12) this.addWet(p.x, p.y, p.z, size * 0.5);
+    if (n.y > 0.85 && size >= 0.3) { if (size >= 0.55 && p.y < 0.2) this.flowToDrain(p, size); if (p.y > 0.12 && size >= 0.25) this.edgeDrip(p.x, p.y, p.z, Math.min(1.5, size * 1.4)); }
     if (wall && size > 0.5 && Math.random() < 0.5) this.startRun(p, n, size);
   }
   startRun(p, n, size) {
@@ -182,7 +185,8 @@ export class Gore {
   /** a patch of fresh blood on the ground that feet can pick up (it dries after a minute or two) */
   addWet(x, y, z, r) { if (this.wet.length >= 160) this.wet.shift(); this.wet.push({ x, y, z, r: Math.max(0.2, r), t: 0 }); }
   /** how much blood is under this spot (0 = none, 1 = soaked) */
-  wetAt(x, z, y) { let best = 0; for (const w of this.wet) { if (Math.abs(w.y - y) > 0.35) continue; const d = Math.hypot(w.x - x, w.z - z); if (d < w.r) best = Math.max(best, (1 - d / w.r * 0.5) * (1 - w.t / 110)); } return best; }
+  wetAt(x, z, y) { let best = 0; if (this.world && this.world.bloodSpots) for (const b of this.world.bloodSpots) { if (Math.abs(b.y - y) > 0.35) continue; const d = Math.hypot(b.x - x, b.z - z); if (d < b.r) best = Math.max(best, 0.6 * (1 - d / b.r * 0.5)); }   // (the blood that is already lying around the map counts too, as old, half-dried blood)
+    for (const w of this.wet) { if (Math.abs(w.y - y) > 0.35) continue; const d = Math.hypot(w.x - x, w.z - z); if (d < w.r) best = Math.max(best, (1 - d / w.r * 0.5) * (1 - w.t / 110)); } return best; }
   /** call every frame for anything that walks: steps in a puddle give it bloody feet, and it leaves a trail of prints that fade as the blood wears off its soles */
   foot(o, x, y, z, grounded, bare, dt) {
     const s = o._bf || (o._bf = { wet: 0, d: 0, side: 1, lx: x, lz: z, dx: 0, dz: 1 });
@@ -310,7 +314,7 @@ export class Gore {
     this.budget = 10; { const M = cam.matrixWorld.elements; this.camR.set(M[0], M[1], M[2]); this.camU.set(M[4], M[5], M[6]); }
     for (const p of this.all) p.update(dt, cam);
     if (this.flashT > 0) { this.flashT -= dt; const k = Math.max(0, this.flashT / 0.5); this.flashLight.intensity = this.flashPow * k * k; } else this.flashLight.intensity = 0;
-    for (let i = this.pools.length - 1; i >= 0; i--) { const g = this.pools[i]; g.t += dt; const k = clamp(g.t / g.dur, 0, 1), e = 1 - (1 - k) * (1 - k), s = 0.15 + (g.size - 0.15) * e; g.m.scale.set(s, s, 1); if (g.t >= g.dur) this.pools.splice(i, 1); }
+    for (let i = this.pools.length - 1; i >= 0; i--) { const g = this.pools[i]; g.t += dt; const k = clamp(g.t / g.dur, 0, 1), e = 1 - (1 - k) * (1 - k), s = 0.15 + (g.size - 0.15) * e; const creep = 1 + Math.min(0.18, Math.max(0, g.t - g.dur) * 0.012), br = 1 + 0.025 * Math.sin(g.t * 1.7 + i * 2.1); g.m.scale.set(s * creep * br, s * creep / br, 1); if (g.t >= g.dur + 15) this.pools.splice(i, 1); }   // (it spreads, then keeps creeping and wobbling like a liquid)
     for (let i = this.fountains.length - 1; i >= 0; i--) {
       const f = this.fountains[i]; f.t += dt; if (f.t >= f.dur || !f.obj.parent) { this.fountains.splice(i, 1); continue; }
       const k = 1 - f.t / f.dur, pulse = 0.5 + 0.5 * Math.sin(f.t * 14); f.obj.getWorldPosition(_w); const up = _u.set(0, 1, 0).applyQuaternion(f.obj.getWorldQuaternion(_q));
