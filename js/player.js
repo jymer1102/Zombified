@@ -31,7 +31,7 @@ function swingPose(u, d) {
   return _sw;
 }
 const SLIDE_T = 1.05;                 // seconds a slide lasts (was 0.85)
-const STAMINA_COOLDOWN = 3;          // seconds after the stamina runs out before it starts to refill
+const STAMINA_COOLDOWN = 2;          // seconds after the stamina runs out before it starts to refill
 export const GRENADE_MAX = 8;
 const START_AMMO = { pistol: { clip: 12, res: 60 }, ar: { clip: 30, res: 150 }, shotgun: { clip: 6, res: 24 }, sniper: { clip: 5, res: 2 }, minigun: { clip: 150, res: 150 }, rpg: { clip: 1, res: 2 } };
 
@@ -319,7 +319,7 @@ export class Player {
     if (!best) {   // manholes and the survivor are "stand next to it and look its way" targets (a hole in the floor is far below the crosshair)
       const hx = d.x, hz = d.z, hl = Math.hypot(hx, hz) || 1, face = (x, z) => { const vx = x - this.x, vz = z - this.z, l = Math.hypot(vx, vz) || 1; return (vx * hx + vz * hz) / (l * hl); };
       const nm = w.manholeNear(this.x, this.z, this.y);
-      if (nm && face(nm.m.x, nm.m.z) > (nm.under ? -0.2 : 0.25) && !nm.m.anim && (nm.under || this.y < 1.5)) best = { kind: 'manhole', m: nm.m, under: nm.under };
+      if (nm && face(nm.m.x, nm.m.z) > (nm.under ? -0.2 : 0.25) && !nm.m.anim && (nm.under || this.y < 1.5)) best = { kind: 'manhole', m: nm.m, under: nm.under, flooded: w.flooded };
       const sv = w.survivorInteractable(this); if (sv && face(sv.x, sv.z) > 0.55) best = { kind: 'survivor' };
     }
     return best;
@@ -344,7 +344,8 @@ export class Player {
     if (!it) return ''; const key = `[${this.binds.label('interact')}]  `;
     if (it.kind === 'skip') return key + 'SKIP';
     if (it.kind === 'survivor') return key + 'TALK TO THE SURVIVOR';
-    if (it.kind === 'manhole') return it.m.open ? key + (it.under ? 'CLIMB UP THE LADDER' : 'CLIMB DOWN THE LADDER') : key + (it.under ? 'PUSH THE MANHOLE COVER OPEN' : 'SLIDE THE MANHOLE COVER OPEN');
+    if (it.kind === 'manhole' && it.flooded) return 'THE SEWERS ARE FLOODED - YOU CAN NOT USE THEM';
+    if (it.kind === 'manhole') return it.under ? key + 'CLIMB THE LADDER' : it.m.open ? key + 'CLIMB DOWN THE LADDER' : `HOLD [${this.binds.label('interact')}] TO SLIDE THE COVER OPEN` + (it.m.prog > 0.01 ? `  ${Math.round(it.m.prog * 100)}%` : '');
     if (it.kind === 'pickup') { const t = it.k.type, why = this.cannotTake(t); return why ? `${AMMO_LABEL[t]} - ${why}` : key + `PICK UP ${AMMO_LABEL[t]} (+${this.fits(t, it.k.amount)})`; }
     const s = it.s, st = this.shopState(s), W = GUN_LABEL[s.item];
     if (st === 'closed') return 'STORE OPENS AT WAVE ' + STORE_OPEN;
@@ -365,15 +366,14 @@ export class Player {
     if (it.kind === 'survivor') { w.startDialogue(); return; }
     if (it.kind === 'manhole') {
       const m = it.m; if (m.anim) return;
-      if (!m.open) {   // a heavy cast-iron cover: it takes three tries, and the whole time you are busy shoving it
-        w.openManhole(m, false, it.under); this.frozenT = m.anim.dur + 0.15; this.faceTarget = it.under ? { x: m.x, z: m.z - 0.2, y: -1.0 } : { x: m.x + 0.6, z: m.z, y: 0 }; m.onOpen = () => { this.faceTarget = null; };
-        g.hud.popup(it.under ? 'PUSHING...' : 'IT IS HEAVY...', '#c9b890');
-      } else this.startLadder(m, it.under ? 'up' : 'down');
+      if (it.flooded) { g.hud.popup('THE SEWERS ARE FLOODED', '#6aa8c8'); return; }
+      if (it.under) this.startLadder(m, 'up');                      // in the sewer: climb to the cover, then hold E to push it
+      else if (m.open) this.startLadder(m, 'down');                 // on the street: an open manhole is climbed down with E; a shut one is opened by HOLDING E (see update)
       return;
     }
     if (it.kind === 'pickup') {
       const k = it.k; if (!k.alive) return; if (this.cannotTake(k.type)) { g.hud.popup(this.cannotTake(k.type), '#ffb040'); return; }   // full: the item stays where it is
-      this.give(k.type, k.amount); k.alive = false; k.mesh.visible = false; if (k.glow) { k.glow.on = false; k.glow.taken = false; }
+      this.give(k.type, ['health', 'grenade', 'armor', 'medkit'].includes(k.type) ? k.amount : Math.max(1, Math.round(k.amount * (g.diff ? g.diff.ammo : 1)))); k.alive = false; k.mesh.visible = false; if (k.glow) { k.glow.on = false; k.glow.taken = false; }
       g.audio.play('pickup', { vol: 0.6, jitter: false }); return;
     }
     const s = it.s, st = this.shopState(s);
@@ -396,12 +396,16 @@ export class Player {
   update(dt) {
     const g = this.g, w = g.world, K = this.keys; const active = !g.paused && !g.over && this.locked;
     if (this.revealT > 0) this.revealT -= dt;
-    if (this.ladder) { this.ladderUpdate(dt); this.updateWeapons(dt, false); this.updateCamera(dt); this.updateInteract(dt); this.updateLight(dt); this.updateShells(dt); return; }
+    if (this.ladder) { this.ladderUpdate(dt); this.updateWeapons(dt, false); this.updateCamera(dt); this.updateLight(dt); this.updateShells(dt); return; }
+    this.pushing = false;
+    if (active && this.interact && this.interact.kind === 'manhole' && !this.interact.flooded && !this.interact.under && !this.interact.m.open && !this.interact.m.anim && this.isHeld('interact')) {   // heavy cast-iron cover: hold E and keep holding until it is all the way open
+      const m = this.interact.m; g.world.pushManhole(m, false); this.pushing = true; this.faceTarget = { x: m.x + 0.5, z: m.z, y: 0 };
+    } else if (this.faceTarget && this.faceTarget.pushFace !== false && this.frozenT <= 0 && !(g.world.survivor && g.world.survivor.dlg)) this.faceTarget = null;
     if (this.frozenT > 0) { this.frozenT -= dt; if (this.frozenT <= 0) this.faceTarget = null; }
     if (this.netT > 0) { this.netT -= dt; if (this.netT <= 0) g.hud.popup('FREE', '#cfd8c0'); }
     if (this.poisonT > 0) {   // the Reaper's death cloud: 10 damage every second while it lasts
       this.poisonT -= dt; this.poisonTick -= dt;
-      if (this.poisonTick <= 0 && !g.over) { this.poisonTick = 1; g.hurtPlayer(this.poisonDps || 10, this.x, this.z, false, true); g.audio.play('cough', { vol: 0.7, jitter: true, pos: null }); }
+      if (this.poisonTick <= 0 && !g.over) { this.poisonTick = 1; g.hurtPlayer(this.poisonDps || 10, this.x, this.z, false, true); g.hud.popup('-' + (this.poisonDps || 10), '#a8d890'); g.audio.play('cough', { vol: 0.7, jitter: true, pos: null }); }
     }
     g.hud.status(this.netT > 0, this.poisonT > 0);
     if (this.faceTarget && active) { const f = this.faceTarget, dx = f.x - this.x, dz = f.z - this.z, want = Math.atan2(-dx, -dz); let dy = want - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-5 * dt)); this.pitch += (clamp(Math.atan2(f.y - this.eyeY, Math.hypot(dx, dz) + 0.01), -1.3, 1.3) - this.pitch) * (1 - Math.exp(-4 * dt)); }
@@ -412,13 +416,15 @@ export class Player {
     if (this.standReq && this.stance > 0) { if (w.ceilingAt(this.x, this.z, 0.3, this.y + 1.0) > this.y + HEIGHT[0] + 0.02) { this.stance = 0; this.standReq = false; } } else this.standReq = false;
     this.sliding = Math.max(0, this.sliding - dt);
     // movement
-    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0), iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0); if (!active || this.frozenT > 0 || this.netT > 0) { ix = iz = 0; }   // (frozen: busy with the cover / the dying survivor; netted: the Warden's net)
+    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0), iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0); if (!active || this.frozenT > 0 || this.netT > 0 || this.pushing) { ix = iz = 0; }   // (frozen: busy with the cover / the dying survivor; netted: the Warden's net)
     const il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; }
     const wantSprint = this.held('sprint') && iz > 0.1 && this.stance === 0 && !K.aim; if (this.sprintLock && this.stamina > 12) this.sprintLock = false;
-    this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0 && active; if (this.sprinting) { this.stamina -= 22 * dt; if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false; this.staminaCd = STAMINA_COOLDOWN; } } else if (this.staminaCd > 0) this.staminaCd -= dt; else this.stamina = Math.min(100, this.stamina + 16 * dt);
+    this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0 && active; if (this.sprinting) { this.stamina -= 16 * dt; if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false; this.staminaCd = STAMINA_COOLDOWN; } } else if (this.staminaCd > 0) this.staminaCd -= dt; else this.stamina = Math.min(100, this.stamina + 22 * dt);
     let speed = this.stance === 2 ? 1.0 : this.stance === 1 ? 2.0 : this.sprinting ? 7.2 : 4.2; if (K.aim) speed *= 0.7; if (this.cur === 'minigun') speed *= 0.72;   // the minigun is heavy
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw); const wx = (-sy * iz + cy * ix) * speed, wz = (-cy * iz - sy * ix) * speed;
-    if (this.sliding > 0) { const k = this.sliding / SLIDE_T; this.vel.set(this.slideV.x * k, this.slideV.y * k); } else { this.vel.x = damp(this.vel.x, wx, 14, dt); this.vel.y = damp(this.vel.y, wz, 14, dt); }
+    if (this.sliding > 0) {   // the slide eases down to the speed you will be moving at when it ends (a full sprint if you are still holding sprint and forward): it flows straight back into the run instead of stopping dead and starting again
+      const k = this.sliding / SLIDE_T, endSp = (this.held('sprint') && iz > 0.1 && this.stamina > 0) ? 7.2 : 3.2, sp = endSp + (8.5 - endSp) * k * k, L = this.slideV.length() || 1; this.vel.set(this.slideV.x / L * sp, this.slideV.y / L * sp);
+    } else { this.vel.x = damp(this.vel.x, wx, 14, dt); this.vel.y = damp(this.vel.y, wz, 14, dt); }
     this.moving = this.vel.length() > 0.5;
     this.x += this.vel.x * dt; this.z += this.vel.y * dt;
     const h = HEIGHT[this.sliding > 0 ? 1 : this.stance], pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, h); this.x = pos.x; this.z = pos.z; this.x = clamp(this.x, -47, 47); this.z = clamp(this.z, -47, 47);
@@ -539,7 +545,7 @@ export class Player {
         for (const z of g.zombies.list) { if (!z.alive) continue; const vx = z.p.x - o.x, vy = z.p.y + 1 * z.sc - o.y, vz = z.p.z - o.z, l = Math.hypot(vx, vy, vz); if (l > dn + 2 || l < 0.05) continue; const cosA = (vx * ld.x + vy * ld.y + vz * ld.z) / l; if (cosA > 0.86) dn = Math.min(dn, Math.max(0.3, l - 0.35 * z.sc)); }
         this.lampDist = dc; this.lampNear = dn;
       }
-      const EMAX = 4.2, near = clamp(this.lampNear === undefined ? 20 : this.lampNear, 0.25, 40), far = clamp(this.lampDist, 0.25, 40);
+      const EMAX = 4.2 * (g.diff ? g.diff.flash : 1), near = clamp(this.lampNear === undefined ? 20 : this.lampNear, 0.25, 40), far = clamp(this.lampDist, 0.25, 40);
       const want = clamp(Math.min(Math.max(EMAX * near, 0.55 * far), 2.4 * EMAX * near), 0.9, 190);
       this.lampI = want < this.lampI ? want : damp(this.lampI, want, 9, dt); this.lamp.intensity = this.lampI;   // dims at once, brightens gently
     } else { this.lampI = damp(this.lampI, 0, 30, dt); this.lamp.intensity = this.lampI < 0.02 ? 0 : this.lampI; }
@@ -548,25 +554,40 @@ export class Player {
   shake(dur, amt) { if (amt * 0 + amt >= this.shakeA * (this.shakeT / (this.shakeD || 1)) || this.shakeT <= 0) { this.shakeT = this.shakeD = dur; this.shakeA = amt; } }
 
   /** climb a manhole ladder: walk to the foot of it, go up / down rung by rung (the camera steps with every rung), come out at the other end */
+  isHeld(action) { return this.binds.codes(action).some((c) => this.keys[c]); }
   startLadder(m, dir) {
-    const down = dir === 'down'; this.ladder = { m, down, t: 0, dur: 3.3, x0: this.x, z0: this.z, y0: this.y, rung: 0 }; this.vel.set(0, 0); this.vy = 0; this.grounded = false; this.stance = 0; this.faceTarget = null;
+    const down = dir === 'down', sMax = down || m.open ? 1 : (-1.78 - SY) / (0 - SY);   // going up with the cover shut: you stop just under it and have to push it open (hold E)
+    this.ladder = { m, down, stage: 'walk', t: 0, s: down ? 1 : 0, sMax, x0: this.x, z0: this.z, y0: this.y, rung: -1 }; this.vel.set(0, 0); this.vy = 0; this.grounded = false; this.stance = 0; this.faceTarget = null; this.pushing = false;
     this.g.audio.play('clank', { vol: 0.5, jitter: true });
   }
   ladderUpdate(dt) {
-    const L = this.ladder, m = L.m, g = this.g, w = g.world; L.t += dt; const k = clamp(L.t / L.dur, 0, 1), sm = (a) => a * a * (3 - 2 * a);
-    const yTop = 0, yBot = SY, a = clamp(k / 0.2, 0, 1), b = clamp((k - 0.2) / 0.68, 0, 1);
-    const ox = m.x, oz = m.z + 0.12;   // the hole (the ladder is on its north wall: you face north, yaw 0)
-    this.x = L.x0 + (ox - L.x0) * sm(a); this.z = L.z0 + (oz - L.z0) * sm(a);
-    const dist = yTop - yBot, rungs = 17, q = b * rungs, whole = Math.floor(q), fr = q - whole, step = (whole + sm(clamp(fr * 1.5, 0, 1))) / rungs;   // moves in hand-over-hand steps
-    this.y = L.down ? (k < 0.2 ? L.y0 : Math.max(yBot, yTop - dist * step)) : (k < 0.2 ? L.y0 : Math.min(yTop, yBot + dist * step));
-    if (whole !== L.rung && b > 0 && b < 1) { L.rung = whole; g.audio.play('clank', { vol: 0.22, jitter: true, rate: 1.6 }); g.shake(0.1, 0.012); }
-    this.eye = EYE[0]; this.eyeY = this.y + this.eye + Math.sin(q * Math.PI) * 0.03;
-    let dy = 0 - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-6 * dt)); this.pitch += ((L.down ? -0.05 : 0.12) - this.pitch) * (1 - Math.exp(-5 * dt));
+    const L = this.ladder, m = L.m, g = this.g, w = g.world, sm = (a) => a * a * (3 - 2 * a), ox = m.x, oz = m.z + 0.12;   // (the ladder is on the north wall of the shaft: you face north, yaw 0)
+    let prompt = '', done = false; const RATE = 1 / 3;
+    if (L.stage === 'walk') { L.t += dt; const a = clamp(L.t / 0.7, 0, 1); this.x = L.x0 + (ox - L.x0) * sm(a); this.z = L.z0 + (oz - L.z0) * sm(a); if (a >= 1) L.stage = 'climb'; }
+    else {
+      this.x = ox; this.z = oz;
+      if (L.stage === 'climb') {
+        if (L.down) { L.s -= RATE * dt; if (L.s <= 0) { L.s = 0; done = true; } }
+        else if (L.s < L.sMax) L.s = Math.min(L.sMax, L.s + RATE * dt);
+        else if (!m.open) L.stage = 'push';
+        else if (L.s < 1) L.s = Math.min(1, L.s + RATE * dt); else done = true;
+      }
+      if (L.stage === 'push') {   // right under the cover: hold E to push it, the whole way
+        if (m.open) L.stage = 'climb';
+        else { if (this.isHeld('interact')) w.pushManhole(m, true); prompt = `HOLD [${this.binds.label('interact')}] TO PUSH THE COVER OPEN  ${Math.round(m.prog * 100)}%`; }
+      }
+    }
+    const rungs = 17, q = L.s * rungs, whole = Math.floor(q), step = (whole + sm(clamp((q - whole) * 1.5, 0, 1))) / rungs;   // hand over hand: one step per rung
+    if (L.stage !== 'walk') this.y = SY + (0 - SY) * Math.min(1, step); else this.y = L.y0;
+    if (L.stage === 'climb' && whole !== L.rung) { L.rung = whole; g.audio.play('clank', { vol: 0.22, jitter: true, rate: 1.6 }); g.shake(0.1, 0.012); }
+    this.eye = EYE[0]; this.eyeY = this.y + this.eye + (L.stage === 'climb' ? Math.sin(q * Math.PI) * 0.03 : 0);
+    let dy = 0 - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-6 * dt)); this.pitch += ((L.stage === 'push' ? 1.25 : L.down ? -0.05 : 0.12) - this.pitch) * (1 - Math.exp(-5 * dt));
     this.floor = this.y < -2 ? -1 : 0; this.moving = false; this.sprinting = false; g.setUnderground(this.y < -2);
-    if (k >= 1) {
+    if (prompt !== this.lastPrompt) { this.lastPrompt = prompt; g.hud.prompt(prompt); }
+    if (done) {
       this.ladder = null; this.vy = 0;
-      if (L.down) { this.y = yBot; this.x = m.x; this.z = m.z + 0.85; } else { this.y = 0; this.x = m.x - 0.15; this.z = m.z + 1.05; }
-      const pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, 1.8); this.x = pos.x; this.z = pos.z; this.grounded = true;
+      if (L.down) { this.y = SY; this.x = m.x; this.z = m.z + 0.85; } else { this.y = 0; this.x = m.x - 0.15; this.z = m.z + 1.05; }
+      const pos = { x: this.x, z: this.z }; w.resolve(pos, 0.35, this.y, 1.8); this.x = pos.x; this.z = pos.z; this.grounded = true; this.lastPrompt = null;
       g.audio.play('clank', { vol: 0.35, jitter: true, rate: 0.8 }); if (L.down && g.onEnterSewer) g.onEnterSewer(); if (!L.down && g.onLeaveSewer) g.onLeaveSewer(m);
     }
   }
