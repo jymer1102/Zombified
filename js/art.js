@@ -26,6 +26,20 @@ export const JYMER = { id: 'jymer1102', aspect: 3.160 }, CLAUDE = { id: 'claude'
 // decals that come with a normal map (the wet-looking blood)
 const NORMALS = new Set(['blood_0', 'blood_1', 'blood_2', 'blood_3', 'blood_4', 'blood_wall_0', 'blood_wall_1', 'blood_wall_2', 'blood_pool']);
 const DECAL_MATS = new Map();
+/** time for the liquid look of puddles of blood (World.update sets it every frame) */
+export const LIQUID = { value: 0 };
+/** Makes a blood material look like a liquid: the surface slowly ripples (the picture and its normal map wobble) and the highlights shimmer, so a puddle is not a flat sticker. */
+export function liquefy(mat, amount = 1) {
+  if (mat.userData.liquid) return mat; mat.userData.liquid = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = LIQUID;
+    sh.fragmentShader = 'uniform float uTime;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `vec2 wob = ${(0.0045 * amount).toFixed(4)} * vec2(sin(vMapUv.y * 31.0 + uTime * 1.6) + 0.5 * sin(vMapUv.y * 67.0 - uTime * 2.3), cos(vMapUv.x * 27.0 + uTime * 1.3) + 0.5 * cos(vMapUv.x * 59.0 + uTime * 2.1));
+        vec4 sampledDiffuseColor = texture2D(map, vMapUv + wob); diffuseColor *= sampledDiffuseColor;`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal + ' + (0.05 * amount).toFixed(3) + ' * vec3(sin(vMapUv.x * 90.0 + uTime * 2.2), cos(vMapUv.y * 83.0 - uTime * 1.9), 0.0));');
+  };
+  mat.needsUpdate = true; return mat;
+}
 /** a decal material by key: 'g_<id>' = graffiti, anything else = a file in images/art/decals (without .png) */
 export function decalMaterial(key) {
   if (DECAL_MATS.has(key)) return DECAL_MATS.get(key);
@@ -36,5 +50,6 @@ export function decalMaterial(key) {
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     roughness: puddle ? 0.04 : blood ? 0.2 : graf ? 0.6 : 0.8, metalness: puddle ? 0.15 : 0, color: 0xffffff,
   });
+  if (blood && !key.startsWith('blood_wall') && !key.startsWith('blood_drip') && !key.startsWith('blood_smear')) liquefy(m); else if (key === 'blood_pool') liquefy(m, 1.4);
   DECAL_MATS.set(key, m); return m;
 }
