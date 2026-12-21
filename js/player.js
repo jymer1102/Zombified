@@ -361,6 +361,7 @@ export class Player {
   /** you only pay for what you actually receive (e.g. 1 sniper round when there is room for just one) */
   priceFor(s) { const n = this.fits(s.item, s.ammoAmount); return Math.max(10, Math.round((s.ammoPrice * n) / s.ammoAmount / 10) * 10); }
   doInteract() {
+    if (this.ladder) return;   // (a press of E while you are on the ladder must not restart the climb: it sent you back down to the bottom. You climb on your own; HOLD E only at the top, under the cover)
     const it = this.interact; if (!it) return; const g = this.g, w = g.world;
     if (it.kind === 'skip') { w.skipDialogue(); return; }
     if (it.kind === 'survivor') { w.startDialogue(); return; }
@@ -556,6 +557,7 @@ export class Player {
   /** climb a manhole ladder: walk to the foot of it, go up / down rung by rung (the camera steps with every rung), come out at the other end */
   isHeld(action) { return this.binds.codes(action).some((c) => this.keys[c]); }
   startLadder(m, dir) {
+    if (dir !== 'down' && this.g.onSewerAlert) this.g.onSewerAlert();   // (going up the ladder wakes the sewer zombies)
     const down = dir === 'down', sMax = down || m.open ? 1 : (-1.78 - SY) / (0 - SY);   // going up with the cover shut: you stop just under it and have to push it open (hold E)
     this.ladder = { m, down, stage: 'walk', t: 0, s: down ? 1 : 0, sMax, x0: this.x, z0: this.z, y0: this.y, rung: -1 }; this.vel.set(0, 0); this.vy = 0; this.grounded = false; this.stance = 0; this.faceTarget = null; this.pushing = false;
     this.g.audio.play('clank', { vol: 0.5, jitter: true });
@@ -582,7 +584,7 @@ export class Player {
     if (L.stage === 'climb' && whole !== L.rung) { L.rung = whole; g.audio.play('clank', { vol: 0.22, jitter: true, rate: 1.6 }); g.shake(0.1, 0.012); }
     this.eye = EYE[0]; this.eyeY = this.y + this.eye + (L.stage === 'climb' ? Math.sin(q * Math.PI) * 0.03 : 0);
     let dy = 0 - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * (1 - Math.exp(-6 * dt)); this.pitch += ((L.stage === 'push' ? 1.25 : L.down ? -0.05 : 0.12) - this.pitch) * (1 - Math.exp(-5 * dt));
-    this.floor = this.y < -2 ? -1 : 0; this.moving = false; this.sprinting = false; g.setUnderground(this.y < -2);
+    this.floor = this.y < -0.9 ? -1 : 0; this.moving = false; this.sprinting = false; g.setUnderground(this.y < -2);   // (until you are nearly out you are still down in the sewer as far as the zombies are concerned)
     if (prompt !== this.lastPrompt) { this.lastPrompt = prompt; g.hud.prompt(prompt); }
     if (done) {
       this.ladder = null; this.vy = 0;
