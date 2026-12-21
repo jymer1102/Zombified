@@ -283,10 +283,10 @@ export function installZombieExtras(Zombie, ZombieManager) {
       if (!m.open) w.openManhole(m, true, true); return ret ? z : true;
     },
     /** zombies that live in the tunnels (they do not count towards the wave: you can ignore them, or go down and hunt them) */
-    spawnResidents() {
-      const g = this.g, w = g.world; if (!w || !w.sewerSpawn || !w.sewerSpawn.length || g.level < 2 || w.flooded) return;
-      const n = Math.min(2 + Math.floor(g.level / 4), 6), pts = w.sewerSpawn.slice().sort(() => Math.random() - 0.5);
-      for (let i = 0; i < n && i < pts.length; i++) { const z = this.list.find((q) => q.state === 'gone'); if (!z) return; z.reset('regular', pts[i].x, pts[i].z, 'sewer'); z.floor = -1; z.p.y = SY; z.state = 'idle'; z.resident = true; z.syncTransform(); }
+    spawnResidents(force = false) {   // force = level 1: they are woken up by the survivor's death or by the ladder, and come straight for you
+      const g = this.g, w = g.world, P = g.player; if (!w || !w.sewerSpawn || !w.sewerSpawn.length || (g.level < 2 && !force) || w.flooded) return;
+      const n = force && g.level < 2 ? 3 : Math.min(2 + Math.floor(g.level / 4), 6), pts = w.sewerSpawn.filter((p) => !force || (Math.hypot(p.x - P.x, p.z - P.z) > 13 && Math.hypot(p.x - P.x, p.z - P.z) < 45)).sort(() => Math.random() - 0.5);
+      for (let i = 0; i < n && i < pts.length; i++) { const z = this.list.find((q) => q.state === 'gone'); if (!z) return; z.reset('regular', pts[i].x, pts[i].z, 'sewer'); z.floor = -1; z.p.y = SY; z.state = force ? 'chase' : 'idle'; z.resident = true; if (force) { z.sensed = true; z.lost = 0; z.lk = { x: P.x, z: P.z }; } z.syncTransform(); }
     },
   });
 }
