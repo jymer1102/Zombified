@@ -74,7 +74,7 @@ class Game {
     this.audio = new GameAudio(); this.audio.setVolume(this.save.volume ?? 0.8); this.hud = new Hud(); this.hud.camera = this.camera;
     this.time = 0; this.tick = 0; this.level = 1; this.score = 0; this.health = 100; this.kills = 0; this.killsNeeded = quota(1); this.over = false; this.paused = true; this.transition = false; this.state = 'menu';
     this.phase = 'night'; this.cycle = null; this.dayAmt = 0; this.nightFog = 0.014; this.nightMoon = 1.4; this.supplyT = 45; this.saveT = 0;
-    this.flowT = 0; this.flow0 = null; this.flow1 = null; this.flowS = null; this.armor = 0; this.underground = false; this.intro = false;
+    this.flowT = 0; this.flow0 = null; this.flow1 = null; this.flowS = null; this.sewerAlerted = false; this.armor = 0; this.underground = false; this.intro = false;
     this.player = new Player(this); this.player.sens = this.save.sens ?? 2; this.combat = new Combat(this); this.zombies = new ZombieManager(this); this.bossfx = new BossFx(this);
     this.post = new Post(r, this.scene, this.camera, this.player, this.quality); this.resize(); addEventListener('resize', () => this.resize());
     this.frameTimes = []; this.last = performance.now(); this.menuT = 0;
@@ -136,7 +136,9 @@ class Game {
   /** called every frame by the player: true while below the street */
   setUnderground(flag) { if (flag === this.underground) return; this.underground = flag; this.applyDay(this.dayAmt || 0, this.dayWarm || 0, this.dayUp !== false); if (this.world) this.world.dayAmt = this.dayAmt || 0; }
   /** the dying survivor has said his last words: show the way out */
-  onSurvivorDied() { setTimeout(() => { if (this.state === 'play') this.hud.banner('CLIMB THE LADDER', 3.2, '#c9b890'); }, 2600); setTimeout(() => { if (this.state === 'play') this.hud.popup('PRESS E TO CLIMB THE LADDER, THEN HOLD E TO PUSH THE COVER OPEN', '#c9b890'); }, 4200); }
+  /** Sewer zombies are in the tunnels from the very first level, but they only come for you once you have talked to the survivor (he is dead) or started up the ladder. */
+  onSewerAlert() { if (this.sewerAlerted) return; this.sewerAlerted = true; if (this.level === 1) setTimeout(() => { if (this.state === 'play' && this.player.floor < 1) this.zombies.spawnResidents(true); }, 2500); }
+  onSurvivorDied() { this.onSewerAlert(); setTimeout(() => { if (this.state === 'play') this.hud.banner('CLIMB THE LADDER', 3.2, '#c9b890'); }, 2600); setTimeout(() => { if (this.state === 'play') this.hud.popup('PRESS E TO CLIMB THE LADDER, THEN HOLD E TO PUSH THE COVER OPEN', '#c9b890'); }, 4200); }
   onEnterSewer() { this.hud.popup('THE SEWERS', '#9fb090'); }
   onLeaveSewer() { if (this.intro) { this.intro = false; this.hud.banner(waveTitle(this.level), 3, '#c01818'); } }
   /** the day timeline: sunrise (0 - 7 s), full daylight, sunset (last 7 s) */
@@ -164,7 +166,7 @@ class Game {
     const P = this.player, camp = this.campaign;
     if (mode === 'new' || !camp) { this.score = 0; P.restore({ owned: { knife: true }, ammo: {}, grenades: 2 }); }
     else { this.score = camp.money || 0; P.restore(camp.loadout || { owned: { knife: true }, ammo: {}, grenades: 2 }); }
-    const got = P.grantForLevel(level); this.hud.armor(this.armor); this.underground = false;
+    this.sewerAlerted = false; const got = P.grantForLevel(level); this.hud.armor(this.armor); this.underground = false;
     if (level === 1 && this.world.survivor) { P.reset(2.4, SY, -43.6, 0.8); this.intro = true; this.setUnderground(true); }   // the game starts in the sewer, with the dying survivor
     else { this.intro = false; P.reset(this.world.playerStart.x, 0, this.world.playerStart.z, Math.PI); this.setUnderground(false); }
     P.updateCamera(0.0001);
