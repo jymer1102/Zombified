@@ -34,6 +34,10 @@ export class GameAudio {
     c.addEventListener('statechange', () => { if (c.state !== 'running') setTimeout(wake, 50); });
     for (const ev of ['pointerlockchange', 'visibilitychange', 'focus', 'keydown', 'mousedown', 'touchstart', 'click']) addEventListener(ev, wake, { passive: true });
   }
+  /** loads and decodes a sound FILE (an mp3 that is not synthesised, e.g. the survivor's ElevenLabs recording): resolves to an AudioBuffer, or null when the file is not there */
+  async loadFile(url) { try { if (!this.ctx) return null; const r = await fetch(url); if (!r.ok) return null; return await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { return null; } }
+  /** plays a decoded file straight through the game's own audio engine (the same one that already plays every other sound, so the browser's autoplay rules never block it) */
+  playFile(buf, vol = 1) { const c = this.ctx; if (c.state !== 'running') c.resume(); const s = c.createBufferSource(); s.buffer = buf; const g = c.createGain(); g.gain.value = vol; s.connect(g); g.connect(this.master); s.start(); return { startedAt: c.currentTime, duration: buf.duration, stop() { try { s.stop(); } catch (e) { /* already over */ } } }; }
   setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v * 0.9; }
   resume() { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') { const r = this.ctx.resume(); if (r && r.catch) r.catch(() => {}); } }
 
