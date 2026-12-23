@@ -176,7 +176,7 @@ class Game {
     this.hud.banner(waveTitle(level), 3, '#c01818'); this.hud.health(this.health, 100); if (isTitanLevel(level)) setTimeout(() => { if (this.state === 'play') this.hud.popup('THE SEWERS ARE FLOODED - YOU CAN NOT USE THEM', '#6aa8c8'); }, 3500);
     if (got.length) setTimeout(() => this.hud.popup('NEW WEAPON: ' + GUN_LABEL[got[got.length - 1]], '#ffd24a'), 1600);
     track('level_start', { level }); await frame(); this.lock();
-    this.starting = false; if (!this.player.locked && document.pointerLockElement !== this.canvas) setTimeout(() => { if (this.state === 'play' && !this.player.locked && !this.over && $('pause').classList.contains('hidden')) $('clickplay').classList.remove('hidden'); }, 400);
+    this.starting = false; if (this.player.locked) this.lockedOnce = true; if (!this.player.locked && document.pointerLockElement !== this.canvas) setTimeout(() => { if (this.state === 'play' && !this.player.locked && !this.over && $('pause').classList.contains('hidden')) $('clickplay').classList.remove('hidden'); }, 400);
   }
   lock() { try { const r = this.canvas.requestPointerLock && this.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* needs a click */ } }
 
@@ -340,9 +340,10 @@ async function boot() {
   window.__game = game; const S = game.save, url = new URLSearchParams(location.search);
 
   // pointer lock handling. While a game is starting (fullscreen switch + level build) a dropped lock is NOT a pause: we just take it again.
-  const showPause = () => { if (game.state === 'play' && !game.player.locked && !game.over && !game.transition && !game.starting && $('controls-screen').classList.contains('hidden') && $('settings').classList.contains('hidden')) $('pause').classList.remove('hidden'); else if (game.player.locked) $('pause').classList.add('hidden'); };
+  const showPause = () => { if (game.state === 'play' && !game.player.locked && !game.over && !game.transition && !game.starting && $('controls-screen').classList.contains('hidden') && $('settings').classList.contains('hidden')) { if (!game.lockedOnce) $('clickplay').classList.remove('hidden'); else $('pause').classList.remove('hidden'); } else if (game.player.locked) $('pause').classList.add('hidden'); };
+  // (until the player has really been locked into the game once, a lost lock while joining is NOT a pause: it shows the CLICK TO PLAY screen, not the pause menu)
   document.addEventListener('pointerlockchange', () => {
-    game.player.locked = document.pointerLockElement === game.canvas; if (game.player.locked) $('clickplay').classList.add('hidden'); syncKeyboardLock();
+    game.player.locked = document.pointerLockElement === game.canvas; if (game.player.locked) { $('clickplay').classList.add('hidden'); if (!game.starting) game.lockedOnce = true; } syncKeyboardLock();
     if (game.state === 'play' && !game.player.locked && game.starting) { setTimeout(() => { if (game.starting) game.lock(); }, 60); return; }
     showPause();
   });
@@ -359,7 +360,7 @@ async function boot() {
   const syncKeyboardLock = () => { if (document.fullscreenElement && (game.player.locked || game.starting)) lockKeyboard(); else unlockKeyboard(); };
   const play = async (level, mode) => {
     // Everything that needs the click (fullscreen, then pointer lock) happens first, before any loading, so the game opens straight into play.
-    game.starting = true; $('clickplay').classList.add('hidden'); $('pause').classList.add('hidden'); $('confirm').classList.add('hidden');
+    game.starting = true; game.lockedOnce = false; $('clickplay').classList.add('hidden'); $('pause').classList.add('hidden'); $('confirm').classList.add('hidden');
     try { if (!document.fullscreenElement && S.fullscreen !== false) { await document.documentElement.requestFullscreen(); lockKeyboard(); } } catch { /* optional */ }
     game.lock(); setTimeout(() => { if (game.starting && !game.player.locked) game.lock(); }, 250);
     await game.audio.init(); game.audio.resume(); game.audio.startAmbient();
