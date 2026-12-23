@@ -82,15 +82,50 @@ APPLY.crawler = (z) => { const torn = mat('crawlRag', () => std(0x4a4640, 0.95))
 
 /** the SEWER zombie: yellow hard hat with a dead head-lamp, an orange hi-vis vest gone brown, rubber waders, slime all over */
 BUILD.sewer = (z) => {
-  const objs = [], hat = mat('sewHat', () => std(0xdcb714, 0.45, 0.1)), vest = mat('sewVest', () => std(0xc9631f, 0.9)), tape = mat('sewTape', () => std(0xcfd2c4, 0.4, 0.3)), slime = mat('sewSlime', () => std(0x58702a, 0.2, 0, { transparent: true, opacity: 0.85 })), lamp = mat('sewLamp', () => basic(0x9a9a82));
-  objs.push(add(sph(0.12, 1, 0.78, 1.08, 12), hat, z.head, 0, 0.2, 0)); objs.push(add(cyl(0.135, 0.135, 0.012, 14), hat, z.head, 0, 0.17, 0.015)); objs.push(add(box(0.2, 0.012, 0.1), hat, z.head, 0, 0.17, 0.13, 0.08, 0, 0));
-  objs.push(add(box(0.02, 0.012, 0.2), hat, z.head, 0, 0.3, 0.0)); objs.push(add(cyl(0.028, 0.03, 0.03, 8), lamp, z.head, 0, 0.22, 0.12, Math.PI / 2, 0, 0));
-  objs.push(add(box(0.46, 0.4, 0.31), vest, z.torso, 0, 0.3, 0)); objs.push(add(box(0.47, 0.035, 0.315), tape, z.torso, 0, 0.18, 0)); objs.push(add(box(0.47, 0.035, 0.315), tape, z.torso, 0, 0.36, 0));
+  // THE SEWER ZOMBIE: a city sewer worker who drowned in the tunnels and has been rotting in the water for months. Bloated, waterlogged, grey-green; a cracked hard hat with a dead lamp
+  // whose lens still glows a sick yellow; a torn, filthy hi-vis vest with ribs showing through; leeches all over, fungus on the shoulders, a pale eel hanging out of its mouth,
+  // bone through the flesh of one forearm and one knee, rubber waders ripped open, plastic and rope tangled round its arms, slime dripping off everything.
+  const objs = [], cap = (r, l) => geo(`cap${r},${l}`, () => new THREE.CapsuleGeometry(r, l, 4, 8));
+  const hat = mat('sewHat2', () => std(0x9c8010, 0.55, 0.1)), crack = mat('sewCrack', () => basic(0x1a1408)), lensM = mat('sewLens', () => basic(0xd8ff70)), vest = mat('sewVest2', () => std(0x7f3f14, 0.95)), tape = mat('sewTape2', () => std(0x8d8f80, 0.6, 0.2)), dirt = mat('sewDirt', () => std(0x2a2a1c, 1)),
+    slime = mat('sewSlime2', () => std(0x6f8f2a, 0.15, 0, { transparent: true, opacity: 0.8 })), bone = mat('sewBone', () => std(0xd8d0b0, 0.55)), rawM = mat('sewRaw', () => std(0x5c0d10, 0.35)), leech = mat('sewLeech', () => std(0x1d1418, 0.25, 0.2)), fungus = mat('sewFungus', () => std(0xc9b98a, 0.85)), fungus2 = mat('sewFungus2', () => std(0xb9692a, 0.8)),
+    eel = mat('sewEel', () => std(0xb9b39c, 0.3)), glove = mat('sewGlove', () => std(0xcaa214, 0.4)), plastic = mat('sewPlastic', () => std(0x1c2024, 0.25, 0, { transparent: true, opacity: 0.8 })), rope = mat('sewRope', () => std(0x6a5a3a, 1)), waders = mat('sewWaders2', () => std(0x2e3b27, 0.3, 0.05)), vein = mat('sewVein', () => std(0x2f2438, 0.6)), teeth = mat('sewTeeth', () => std(0xcfc79c, 0.45)), iron = mat('sewIron', () => std(0x4a4a44, 0.4, 0.8));
+  // --- the head: cracked hard hat, dead lamp, rotten face
+  objs.push(add(sph(0.125, 1, 0.78, 1.1, 14), hat, z.head, 0.01, 0.2, -0.005, 0, 0, 0.08)); objs.push(add(cyl(0.14, 0.14, 0.012, 14), hat, z.head, 0.01, 0.168, 0.015, 0, 0, 0.08)); objs.push(add(box(0.2, 0.012, 0.1), hat, z.head, 0.01, 0.168, 0.13, 0.12, 0, 0.08)); objs.push(add(box(0.02, 0.012, 0.2), hat, z.head, 0, 0.3, 0.0));
+  objs.push(add(box(0.01, 0.09, 0.003), crack, z.head, 0.05, 0.25, 0.1, 0.5, 0, 0.7)); objs.push(add(box(0.008, 0.07, 0.003), crack, z.head, -0.03, 0.27, 0.11, 0.4, 0, -0.4));   // cracks in the hat
+  objs.push(add(cyl(0.03, 0.034, 0.035, 10), iron, z.head, 0, 0.225, 0.12, Math.PI / 2, 0, 0)); objs.push(add(cyl(0.024, 0.024, 0.01, 10), lensM, z.head, 0, 0.225, 0.14, Math.PI / 2, 0, 0));    // the lamp, its lens still glowing
+  objs.push(add(sph(0.034, 1, 0.8, 0.6), bone, z.head, 0.085, 0.085, 0.07)); objs.push(add(box(0.05, 0.075, 0.012), rawM, z.head, 0.092, 0.07, 0.085, 0, 0.5, 0.15));   // the cheek is torn open: bone and raw flesh
+  for (const [x, y, zz, r] of [[-0.085, 0.13, 0.04, 0.5], [0.07, 0.2, -0.06, 0.2], [0.05, 0.0, 0.075, 0.6], [-0.1, 0.06, 0.0, 0.3]]) objs.push(add(cap(0.012, 0.045), leech, z.head, x, y, zz, r, 0.4, 1.0));   // leeches
+  for (let i = 0; i < 5; i++) objs.push(add(cap(0.014 - i * 0.0018, 0.05), eel, z.head, 0.0 + Math.sin(i) * 0.012, -0.03 - i * 0.055, 0.09 + i * 0.006, 0.1 * i, 0, 0.12 * Math.sin(i * 1.5)));   // a pale eel hangs out of its mouth
+  for (let i = 0; i < 4; i++) objs.push(add(cyl(0.003, 0.012, 0.035, 5), teeth, z.head, -0.025 + i * 0.017, 0.014, 0.108, Math.PI, 0, 0));    // bared teeth
+  // --- the torso: a bloated belly, the torn vest, ribs and raw flesh showing, fungus on the shoulders
+  objs.push(add(sph(0.27, 1.12, 1.0, 0.95, 14), z.skin, z.torso, 0, 0.08, 0.09));    // the bloated belly
+  objs.push(add(box(0.46, 0.34, 0.31), vest, z.torso, 0, 0.4, 0.0)); objs.push(add(box(0.47, 0.03, 0.315), tape, z.torso, 0, 0.32, 0)); objs.push(add(box(0.47, 0.03, 0.315), tape, z.torso, 0, 0.5, 0));
+  objs.push(add(box(0.2, 0.2, 0.012), rawM, z.torso, 0.1, 0.4, 0.158)); for (let i = 0; i < 4; i++) objs.push(add(cap(0.012, 0.15), bone, z.torso, 0.1, 0.33 + i * 0.045, 0.168, 0, 0, Math.PI / 2 + 0.15 * (i - 1.5)));   // a hole in the vest, the ribs and the raw meat behind it
   for (const s of [-1, 1]) { objs.push(add(box(0.05, 0.3, 0.315), tape, z.torso, 0.12 * s, 0.5, 0, 0.1, 0, 0)); objs.push(add(sph(0.05, 1, 0.55, 1), slime, z.torso, 0.18 * s, 0.57, 0.02)); }
-  objs.push(add(sph(0.06, 1, 0.5, 1), slime, z.torso, -0.06, 0.4, 0.17)); objs.push(add(sph(0.04, 1, 0.5, 1), slime, z.torso, 0.08, 0.24, 0.17));
+  for (let i = 0; i < 3; i++) objs.push(add(box(0.07, 0.2 + i * 0.05, 0.01), vest, z.torso, -0.12 + i * 0.1, 0.18, 0.175 + i * 0.004, 0.12, 0, 0.15 * (i - 1)));   // shreds of the vest hanging over the belly
+  objs.push(add(cyl(0.05, 0.06, 0.06, 8), fungus, z.torso, -0.2, 0.62, -0.02)); objs.push(add(sph(0.05, 1, 0.5, 1), fungus, z.torso, -0.2, 0.66, -0.02)); objs.push(add(sph(0.035, 1, 0.5, 1), fungus2, z.torso, -0.24, 0.64, 0.04)); objs.push(add(sph(0.04, 1, 0.5, 1), fungus, z.torso, 0.22, 0.6, -0.05));   // mushrooms growing out of the shoulders
+  for (const [x, y, zz, r] of [[0.0, 0.12, 0.24, 0.3], [-0.16, 0.25, 0.2, 1.0], [0.12, 0.03, 0.26, 0.5], [0.22, 0.2, 0.0, 0.2], [-0.2, 0.1, 0.1, 1.2]]) objs.push(add(cap(0.014, 0.06), leech, z.torso, x, y, zz, r, 0.3, 0.8));   // more leeches
+  objs.push(add(tor(0.075, 0.016, 10), dirt, z.torso, 0, 0.65, 0.0, Math.PI / 2, 0, 0)); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; objs.push(add(cyl(0.006, 0.008, 0.07, 5), dirt, z.torso, Math.cos(a) * 0.07, 0.6, Math.sin(a) * 0.07 + 0.03)); }   // a hose / cable wound round its neck
+  objs.push(add(box(0.02, 0.2, 0.012), iron, z.pelvis, 0.22, -0.05, 0.1, 0, 0, -0.1)); objs.push(add(sph(0.03, 1.4, 0.8, 0.8), iron, z.pelvis, 0.23, 0.07, 0.1));   // a pipe wrench in its belt
+  // --- arms: yellow rubber gloves, a forearm stripped to the bone, tangled in rope and plastic
+  for (const s of [-1, 1]) {
+    const f = z.fore[s < 0 ? 0 : 1], a = z.arm[s < 0 ? 0 : 1];
+    objs.push(add(cyl(0.062, 0.07, 0.1, 10), glove, f, 0, -0.3, 0)); objs.push(add(cyl(0.07, 0.07, 0.02, 10), glove, f, 0, -0.25, 0));
+    objs.push(add(sph(0.05, 1, 0.5, 1), slime, a, 0.05 * s, -0.2, 0.04)); objs.push(add(sph(0.03, 1, 1.8, 1), slime, f, 0.04 * s, -0.12, 0.05));
+    for (let i = 0; i < 3; i++) objs.push(add(tor(0.058, 0.006, 8), rope, f, 0, -0.08 - i * 0.05, 0, Math.PI / 2, 0, 0));
+  }
+  const fR = z.fore[1]; objs.push(add(box(0.07, 0.17, 0.012), rawM, fR, 0.0, -0.14, 0.06)); objs.push(add(cap(0.014, 0.14), bone, fR, 0.0, -0.14, 0.07)); objs.push(add(sph(0.016), bone, fR, 0.0, -0.06, 0.07)); objs.push(add(sph(0.016), bone, fR, 0.0, -0.22, 0.07));   // bone through the right forearm
+  objs.push(add(box(0.1, 0.2, 0.02), plastic, z.arm[0], -0.02, -0.18, 0.05, 0.1, 0, 0.1)); objs.push(add(box(0.06, 0.3, 0.015), plastic, z.fore[0], 0.03, -0.12, 0.05, 0, 0, -0.2));   // a torn black bin bag round the left arm
+  // --- legs: ripped waders, a bone through the knee
+  for (const s of [-1, 1]) {
+    const t = z.thigh[s < 0 ? 0 : 1], sh = z.shin[s < 0 ? 0 : 1];
+    objs.push(add(cyl(0.098, 0.105, 0.34, 10), waders, t, 0, -0.2, 0)); objs.push(add(cyl(0.085, 0.1, 0.4, 10), waders, sh, 0, -0.22, 0)); objs.push(add(sph(0.1, 1, 0.7, 1), waders, sh, 0, -0.02, 0.01));
+    objs.push(add(box(0.06, 0.1, 0.01), dirt, sh, 0.04 * s, -0.3, 0.09, 0, 0, 0.2 * s)); for (let i = 0; i < 2; i++) objs.push(add(sph(0.03, 1, 0.5, 1), slime, sh, 0.05 * s, -0.35 + i * 0.1, 0.07));
+  }
+  const kn = z.shin[0]; objs.push(add(box(0.085, 0.14, 0.012), rawM, kn, 0.0, -0.04, 0.1)); objs.push(add(cap(0.018, 0.1), bone, kn, 0.0, -0.04, 0.108, 0, 0, 0.2)); objs.push(add(sph(0.026), bone, kn, 0.0, 0.03, 0.108));    // the left knee: waders torn open, bone showing
   return objs;
 };
-APPLY.sewer = (z) => { const waders = mat('sewWaders', () => std(0x3a4a30, 0.35, 0.05)), dirt = mat('sewShirt', () => std(0x5a5240, 0.95)); for (const m of z.shirtMeshes) m.material = dirt; for (const m of [...z.thighMeshes, ...z.shinMeshes, ...z.pantMeshes]) m.material = waders; };
+APPLY.sewer = (z) => { const dirt = mat('sewShirt2', () => std(0x4a4636, 0.95)); for (const m of z.shirtMeshes) m.material = dirt; const wd = mat('sewWaders2', () => std(0x2e3b27, 0.3, 0.05)); for (const m of [...z.thighMeshes, ...z.shinMeshes, ...z.pantMeshes]) m.material = wd; };
 
 /** the riot shield: a curved clear polycarbonate panel in a black frame, with a grip on the back that the zombie's left hand is on (see extraPose in zextra.js). Built once, by the Zombie constructor. */
 export function makeRiotShield(torso) {
