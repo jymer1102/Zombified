@@ -267,7 +267,7 @@ export class Player {
     const f = vm.flash; if (f) { const sz = 0.16 * W.muzzle * (0.85 + Math.random() * 0.4) * (this.keys.aim ? 0.7 : 1); f.scale.set(sz, sz, 1); f.rotation.z = Math.random() * TAU; f.visible = true; vm.flashFrames = 2; vm.flashT = 0.06; }
     if (W.casing) this.ejectShell(vm, W.casing);
     g.shake(W.shakeDur || 0.08, W.shake); g.zombies.noise(this.x, this.z, W.noise);
-    g.audio.play(W.snd || 'pistol', { vol: 1, rate: rand(0.94, 1.06), jitter: false });
+    g.audio.play(W.snd || 'pistol', { echo: true, vol: 1, rate: rand(0.94, 1.06), jitter: false });
     if (this.cur === 'shotgun') this.pumpAt = g.time + 0.28; if (this.cur === 'sniper') this.boltAt = g.time + 0.2;
     if (res.hit) { g.hud.hitmarker(res.killed); if (res.head) g.hud.popup(res.killed ? 'HEADSHOT KILL' : 'HEADSHOT', '#ff4030'); if (!res.killed) g.addScore(10); }
   }

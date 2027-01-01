@@ -59,7 +59,7 @@ public class ZombieBody : MonoBehaviour
         bool moving = speed > 0.15f;
         if (moving) phase += (1.6f + speed * 1.7f) * dt;
 
-        float sw = Mathf.Sin(phase) * 38f * stride;
+        float sw = (Mathf.Sin(phase) + 0.22f * Mathf.Sin(phase * 2f + idleSeed)) * 34f * stride;   // uneven, dragging step
         float knee = Mathf.Max(0f, Mathf.Sin(phase + 1.2f)) * 50f * stride;
         float knee2 = Mathf.Max(0f, Mathf.Sin(phase + 1.2f + Mathf.PI)) * 50f * stride;
         Set(thighL, 7, Quaternion.Euler(sw, 0, 0)); Set(shinL, 8, Quaternion.Euler(knee, 0, 0));

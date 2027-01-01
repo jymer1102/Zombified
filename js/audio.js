@@ -27,6 +27,10 @@ export class GameAudio {
     this.comp.threshold.value = -8; this.comp.knee.value = 24; this.comp.ratio.value = 3.5; this.comp.attack.value = 0.004; this.comp.release.value = 0.22;
     this.master.connect(this.comp); this.comp.connect(c.destination);
     this.master.gain.value = this.volume * 0.9;
+    // echo for positioned sounds: one shared reverb with a generated 1.8 s decaying tail
+    this.verb = c.createConvolver(); const ir = c.createBuffer(2, Math.floor(c.sampleRate * 1.8), c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.5); }
+    this.verb.buffer = ir; this.verb.connect(this.master);
     this.build(); this.ready = true;
     if (c.state !== 'running') c.resume();
     // the browser may suspend the context (tab switch, pointer lock, a phone call): wake it up again on anything the player does so no sound is swallowed
@@ -319,7 +323,11 @@ export class GameAudio {
       pan = this.ctx.createPanner(); pan.panningModel = 'equalpower'; pan.distanceModel = 'inverse'; pan.refDistance = o.ref || 3; pan.maxDistance = 120; pan.rolloffFactor = o.ref ? 0.8 : 1.1;
       if (pan.positionX) { pan.positionX.value = o.pos.x; pan.positionY.value = o.pos.y; pan.positionZ.value = o.pos.z; } else pan.setPosition(o.pos.x, o.pos.y, o.pos.z);
       g.connect(pan); pan.connect(this.master);
-    } else g.connect(this.master);
+      const wet = this.ctx.createGain(); wet.gain.value = this.lp.y < -2 ? 0.45 : 0.07; pan.connect(wet); wet.connect(this.verb);   // strong echo in the sewer, a hint in the street
+    } else {
+      g.connect(this.master);
+      if (o.echo && this.lp.y < -2) { const tail = this.ctx.createGain(); tail.gain.value = 0.35; g.connect(tail); tail.connect(this.verb); }   // your own gunfire rings in the tunnel
+    }
     src.loop = !!o.loop; this.active++;
     if (!o.loop) src.onended = () => { this.active--; try { g.disconnect(); if (pan) pan.disconnect(); } catch (e) { /* already gone */ } };   // free the nodes once it has played to the very end
     src.start(now + delay); return { src, gain: g };

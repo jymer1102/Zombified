@@ -277,15 +277,27 @@ public partial class LevelGenerator : MonoBehaviour
     void Plaza(Vector3 c)
     {
         Slab(new Vector3(c.x, 0.05f, c.z), new Vector3(25f, 0.1f, 25f), ZMaterials.Sidewalk);
-        // a burnt-out bus in the middle
-        var bus = new GameObject("Bus").transform; bus.SetParent(root, false); bus.position = c; bus.rotation = Quaternion.Euler(0, R(-20, 20), 0);
-        Box("BusBody", c + new Vector3(0, 1.4f, 0), new Vector3(2.6f, 2.4f, 10.5f), ZMaterials.Rust, SurfaceType.Metal, true, 2f, bus.rotation, bus);
-        Box("BusRoof", c + new Vector3(0, 2.7f, 0), new Vector3(2.5f, 0.1f, 10.3f), ZMaterials.Metal, SurfaceType.Metal, false, 2f, bus.rotation, bus);
-        foreach (float zz in new[] { -3.6f, 3.6f }) foreach (float xx in new[] { -1.3f, 1.3f })
+        // open-ended rusty cargo container: walk straight through it
+        var box = new GameObject("CargoContainer").transform; box.SetParent(root, false); box.position = c; box.rotation = Quaternion.Euler(0, R(-20, 20), 0);
+        void P(float x, float y, float z, float w, float h, float d, bool rust = true, bool solid = false) =>
+            Box("Container", c + box.rotation * new Vector3(x, y, z), new Vector3(w, h, d), rust ? ZMaterials.Rust : ZMaterials.Metal, SurfaceType.Metal, solid, 2f, box.rotation, box);
+        foreach (float s in new[] { -1f, 1f })
         {
-            var wheel = Cylinder("Wheel", c + bus.rotation * new Vector3(xx, 0.5f, zz), 1f, 0.3f, ZMaterials.Rubber, SurfaceType.Concrete, false, bus);
-            wheel.transform.rotation = bus.rotation * Quaternion.Euler(0, 0, 90);
+            P(s * 1.64f, 1.4f, 0, 0.12f, 2.6f, 10.5f, true, true);
+            for (float z = -4.9f; z <= 4.91f; z += 0.44f) { P(s * 1.73f, 1.4f, z, 0.07f, 2.4f, 0.2f); P(s * 1.55f, 1.4f, z, 0.07f, 2.4f, 0.2f); }
+            foreach (float y in new[] { 0.18f, 2.66f }) P(s * 1.67f, y, 0, 0.16f, 0.16f, 10.6f, false);
+            foreach (float e in new[] { -1f, 1f })
+            {
+                P(s * 1.66f, 1.4f, e * 5.25f, 0.2f, 2.7f, 0.2f, false, true);
+                P(s * 1.82f, 1.38f, e * 4.4f, 0.08f, 2.5f, 1.55f, true, true);
+                foreach (float dz in new[] { -0.4f, 0.05f, 0.45f }) P(s * 1.89f, 1.38f, e * 4.4f + dz, 0.05f, 2.55f, 0.05f, false);
+            }
         }
+        P(0, 2.74f, 0, 3.4f, 0.1f, 10.5f);
+        for (float z = -4.8f; z <= 4.81f; z += 0.6f) P(0, 2.82f, z, 3.2f, 0.06f, 0.25f);
+        foreach (float e in new[] { -1f, 1f }) P(0, 2.66f, e * 5.25f, 3.5f, 0.2f, 0.2f, false);
+        foreach (var k in new[] { new Vector3(-1.15f, 0.8f, -2.6f), new Vector3(1.15f, 0.8f, 2.2f) }) Crate(c + box.rotation * new Vector3(k.x, 0, k.z), k.y, box);
+
         for (int i = 0; i < 3; i++) { float a = i * 120f * Mathf.Deg2Rad + 0.6f; Barrel(c + new Vector3(Mathf.Cos(a) * 9.8f, 0, Mathf.Sin(a) * 9.8f), true); }   // 3 barrels, 17 m apart
         for (int i = 0; i < 4; i++) Crate(c + new Vector3(R(-9, 9), 0, R(-9, 9)), R(0.8f, 1.3f));
         // (the light that used to hang in mid-air above the bus is gone: every light in the street is on a lamp post, a car or a building)

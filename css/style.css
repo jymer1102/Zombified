@@ -109,3 +109,10 @@ footer.legal a { color: #b5aa90; text-decoration: none; } footer.legal a:hover {
 /* menus taller than the window scroll instead of being cut off (centred when they fit) */
 #menu, #pause, #confirm { justify-content: flex-start; overflow-y: auto; } #menu > h1:first-child, #pause > h2:first-child, #confirm > h2:first-child { margin-top: auto; } #menu > :last-child { margin-bottom: 0; } #pause > :last-child, #confirm > :last-child { margin-bottom: auto; }
 #controls-screen > :last-child { margin-bottom: 30px; }
+
+/* cleaner UI: a horror display face for big moments, a plain condensed face for reading */
+h1 { font-family: 'Nosifer', var(--horror); letter-spacing: 3px; }
+h2, h3, .popup { font-family: 'Metal Mania', var(--horror); letter-spacing: 3px; }
+button { font-family: 'Oswald', 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: 3px; border-radius: 2px; transition: filter .15s, transform .15s; }
+button:hover, button:focus-visible { filter: brightness(1.3); transform: translateY(-1px); }
+.dnum { font-family: 'Oswald', 'Arial Narrow', sans-serif; }

@@ -262,7 +262,7 @@ export function installSewer(World) {
       for (const [x, y, l, rz] of [[-0.03, -0.035, 0.1, 0.4], [-0.07, -0.025, 0.12, 0.8], [-0.01, -0.05, 0.07, 0.1]]) mesh(new THREE.BoxGeometry(0.005, l, 0.004), veinM, x, y - 0.11, 0.056, neck.parent === head ? head : torso, 0, 0, rz).position.set(x, 0.66 + y, 0.08);   // and down the neck
       for (const s of [-1, 1]) { mesh(sph(0.032, 1.25, 0.6, 0.5), std(0x4a2f3a, 0.8), 0.04 * s, 0.105, 0.088, head); for (let i = 0; i < 3; i++) mesh(new THREE.BoxGeometry(0.004, 0.012, 0.003), std(0xa01010, 0.5), 0.04 * s + (i - 1) * 0.012, 0.115, 0.1, head, 0, 0, (i - 1) * 0.5); }   // dark rings under the eyes, bloodshot
       for (let i = 0; i < 6; i++) mesh(sph(0.006, 1, 1.3, 0.7), sweat, -0.05 + i * 0.02, 0.17 - (i % 2) * 0.012, 0.095, head);   // sweat on his forehead
-      const eyes = head.children.filter((c) => c.material === iris);
+      const eyes = head.children.filter((c) => c.material === iris || c.material === sclera);
       const mkArm = (s) => {
         const arm = new THREE.Group(); arm.position.set(0.28 * s, 0.56, 0); torso.add(arm); mesh(cap(0.058, 0.26), jacket, 0, -0.17, 0, arm); mesh(sph(0.065), jacket, 0, 0.0, 0, arm);
         const fore = new THREE.Group(); fore.position.set(0, -0.34, 0); arm.add(fore); mesh(cap(0.05, 0.22), jacket, 0, -0.13, 0, fore); mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 12), webbing, 0, -0.27, 0, fore);   // forearm and a cuff
@@ -305,7 +305,7 @@ export function installSewer(World) {
     updateSurvivor(dt, t) {
       const S = this.survivor; if (!S) return; const G = this.game; S.t += dt;
       // he is still breathing: slow, ragged breaths, and the head rolls a little
-      if (S.state === 'alive') { const br = Math.sin(S.t * 2.2) * 0.5 + 0.5; S.torso.scale.set(1, 1 + br * 0.025, 1 + br * 0.03); S.head.rotation.z = 0.35 + Math.sin(S.t * 0.7) * 0.05; S.armL.rotation.x = -0.7 + br * 0.04; S.poolK = Math.min(1.9, S.poolK + dt * 0.012); }
+      if (S.state === 'alive') { const br = Math.sin(S.t * 2.2) * 0.5 + 0.5; S.torso.scale.set(1, 1 + br * 0.025, 1 + br * 0.03); S.torso.rotation.z = Math.sin(S.t * 0.43) * 0.025; S.head.rotation.z = 0.35 + Math.sin(S.t * 0.7) * 0.05; S.head.rotation.y = Math.sin(S.t * 0.31) * 0.22 + Math.sin(S.t * 0.83) * 0.06; S.head.rotation.x = 0.08 - br * 0.07; S.foreR.rotation.x = -0.15 + Math.sin(S.t * 17) * 0.025 * Math.max(0, Math.sin(S.t * 0.9)); S.armR.rotation.x = 0.1 + br * 0.03; const blink = S.t % 3.7 < 0.14 ? 0.1 : 1; for (const e of S.eyes) e.scale.y = (e.userData.sy ??= e.scale.y) * blink; S.armL.rotation.x = -0.7 + br * 0.04; S.poolK = Math.min(1.9, S.poolK + dt * 0.012); }
       else if (S.state === 'dead') { S.poolK = Math.min(3.2, S.poolK + dt * 0.12); S.head.rotation.z = lerpTo(S.head.rotation.z, 0.75, dt * 1.5); S.head.rotation.x = lerpTo(S.head.rotation.x, 0.55, dt * 1.5); S.armL.rotation.x = lerpTo(S.armL.rotation.x, 0.05, dt * 1.2); S.foreL.rotation.x = lerpTo(S.foreL.rotation.x, -0.2, dt * 1.2); S.torso.scale.set(1, 1, 1); S.lamp.flicker = 'dying'; }
       S.pool.scale.set(S.poolK, S.poolK, 1);
       const D = S.dlg; if (!D) { return; }

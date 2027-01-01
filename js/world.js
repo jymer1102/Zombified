@@ -1,4 +1,6 @@
 // Procedural night-time street arena: geometry (merged for speed), colliders, lamps, pickups, stairs, navigation grid.
+import { pbr, lightShaft } from './pbr.js';
+import { Air } from './ambient.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp, TAU } from './util.js';
@@ -118,9 +120,10 @@ export class World {
       const board = (c, r) => new THREE.MeshStandardMaterial({ map: pt, normalMap: pn, normalScale: new THREE.Vector2(0.9, 0.9), color: c, roughness: r, metalness: 0 });
       m.plank0 = board(0xffffff, 0.8); m.plank1 = board(0xb8aea3, 0.85); m.plank2 = board(0xffe6d0, 0.75); m.frame = board(0xffb880, 0.7);   // frame = the rust-brown painted wood
     }
+    for (const [k, t, n] of [['concrete', T.concrete, 0.8], ['sidewalk', T.concrete, 0.8], ['asphalt', T.asphalt, 0.6], ['brick', T.brick, 1.3], ['plaster', T.plaster, 0.6], ['wood', T.wood, 0.8], ['crate', T.crate, 1.1], ['metal', T.metal, 0.5], ['rust', T.rust, 1.2]]) pbr(m[k], t, n);
     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
-    m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
+    m.bulb = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe2a8).multiplyScalar(2.6) });   // HDR, so it blooms m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
     // cars: metallic flaked paint in several colours, a rusted wreck, chrome-ish trim and lights
     const paint = (t, c) => std(t, { r: 0.28, m: 0.6, c, bump: 0.5 });
     m.carRed = paint(T.carPaint, 0x8a1a16); m.carBlue = paint(T.carPaint, 0x2b4a7c); m.carWhite = paint(T.carPaint, 0xc9c9c2); m.carGreen = paint(T.carPaint, 0x2c5a3c); m.carGray = paint(T.carPaint, 0x5c6066); m.carYellow = paint(T.carPaint, 0xb89a1e); m.carRust = paint(T.carRust, 0x9a7050);
@@ -493,14 +496,29 @@ export class World {
 
   plaza(cx, cz) {
     const r = this.rng; this.box('sidewalk', cx, 0.05, cz, 25, 0.1, 25, { uv: 3 });
-    this.box('rust', cx, 1.4, cz, 2.6, 2.4, 10.5, { uv: 2 }); this.box('metal', cx, 2.7, cz, 2.5, 0.1, 10.3, { collide: false });
-    for (const zz of [-3.6, 3.6]) for (const xx of [-1.3, 1.3]) this.cyl('rubber', cx + xx, 0.5, cz + zz, 0.5, 0.4, { collide: false });
+    this.cargoContainer(cx, cz);
     for (let i = 0; i < 3; i++) { const a = i * 2.0944 + 0.6; this.barrel(cx + Math.cos(a) * 9.8, cz + Math.sin(a) * 9.8, true); }   // (3 barrels 17 m apart)
     for (let i = 0; i < 4; i++) { const px = cx + r.range(-9, 9), pz = cz + r.range(-9, 9), s = r.range(0.8, 1.3); if (px > cx + 0.5 && px < cx + 5 && Math.abs(pz - cz) < 2) continue; if (Math.hypot(px - cx, pz - cz) < 7.2 || !this.propFree(px, pz, s / 2, s / 2, 0.5)) continue; this.crate(px, pz, s); }
-    // Crate stairs against the east side of the big hull so the roof can be climbed: stacks of 1, 2 and 3 crates, each step 1/3 of the 2.6 m roof height
-    // (one jump is about 1.08 m). Zombies cannot use them.
-    const sc = 2.6 / 3;
-    for (let k = 0; k < 3; k++) for (let n = 0; n <= 2 - k; n++) this.crate(cx + 1.3 + sc * (0.5 + k), cz, sc, sc * n, false);
+  }
+
+  // open-ended shipping container: walk straight through it (W 3.4, H 2.7, L 10.5)
+  cargoContainer(cx, cz) {
+    const no = { collide: false };
+    for (const s of [-1, 1]) {
+      this.box('rust', cx + s * 1.64, 1.4, cz, 0.12, 2.6, 10.5, { uv: 2 });
+      for (let z = -4.9; z <= 4.91; z += 0.44) for (const x of [1.73, 1.55]) this.box('rust', cx + s * x, 1.4, cz + z, 0.07, 2.4, 0.2, no);   // corrugation, outside and in
+      for (const y of [0.18, 2.66]) this.box('metal', cx + s * 1.67, y, cz, 0.16, 0.16, 10.6, no);   // bottom and top rails
+      for (const e of [-1, 1]) {
+        this.box('metal', cx + s * 1.66, 1.4, cz + e * 5.25, 0.2, 2.7, 0.2);   // corner post
+        this.box('rust', cx + s * 1.82, 1.38, cz + e * 4.4, 0.08, 2.5, 1.55);   // door, swung right back against the side
+        for (const dz of [-0.4, 0.05, 0.45]) this.box('metal', cx + s * 1.89, 1.38, cz + e * 4.4 + dz, 0.05, 2.55, 0.05, no);   // lock rods
+        for (const y of [0.35, 1.38, 2.4]) this.box('metal', cx + s * 1.77, y, cz + e * 5.19, 0.14, 0.18, 0.08, no);   // hinges
+      }
+    }
+    this.box('rust', cx, 2.74, cz, 3.4, 0.1, 10.5, { uv: 2, collide: false });
+    for (let z = -4.8; z <= 4.81; z += 0.6) this.box('rust', cx, 2.82, cz + z, 3.2, 0.06, 0.25, no);
+    for (const e of [-1, 1]) this.box('metal', cx, 2.66, cz + e * 5.25, 3.5, 0.2, 0.2, no);
+    this.crate(cx - 1.15, cz - 2.6, 0.8); this.crate(cx - 1.2, cz - 1.75, 0.65); this.crate(cx + 1.15, cz + 2.2, 0.8);
   }
 
   streetLamps() {
@@ -511,7 +529,8 @@ export class World {
     for (const [x, z, dir] of pts) {
       this.cyl('metal', x, 3.5, z, 0.09, 7); this.cyl('metal', x, 0.25, z, 0.17, 0.5, { collide: false });
       this.box('metal', x + dir * 0.7, 6.9, z, 1.5, 0.1, 0.1, { collide: false }); this.box('bulb', x + dir * 1.35, 6.8, z, 0.6, 0.12, 0.3, { collide: false });
-      const k = this.rng.next(); this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
+      const k = this.rng.next(); const l = this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
+      if (l.on) { l.beam = lightShaft(l.x, l.y, l.z, l.color); this.scene.add(l.beam); }
     }
   }
   // Cars are real objects now: each one is a small group of meshes plus two collider boxes, so a boss can shove, flip, lift and throw them.
@@ -944,7 +963,8 @@ export class World {
 
   // ---------------- per-frame ----------------
   update(dt, t, cam, playerPos) {
-    for (const l of this.lamps) this.updateLamp(l, dt, t);
+    this.air ??= new Air(this.scene, Math.round(900 * (this.q.particles ?? 1))); this.air.update(dt, t, cam);
+    for (const l of this.lamps) { this.updateLamp(l, dt, t); if (l.beam) { l.beam.visible = l.f > 0.05; l.beam.material.uniforms.k.value = l.f; } }
     LIQUID.value = t; this.updateCars(dt); this.updateDebris(dt); if (this.manholes.length) this.updateSewer(dt, t); const under = playerPos.y < -2; for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
     this.lightTimer -= dt;
     if (this.lightTimer <= 0) {
