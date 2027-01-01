@@ -20,7 +20,7 @@ public class VfxHub : MonoBehaviour
         var growBig = new AnimationCurve(new Keyframe(0, 0.3f), new Keyframe(0.35f, 1f), new Keyframe(1, 1.5f));
         var flat = AnimationCurve.Linear(0, 1, 1, 1);
 
-        drops = Make("Blood_Drops", ZMaterials.PBlood, 4000, 1.3f, true, flat, true, 0.0f, 1f, true, 0.0f, 0.05f, 2.2f);
+        drops = Make("Blood_Drops", ZMaterials.PBlood, 4000, 1.9f, true, flat, true, 0.0f, 1f, true, 0.0f, 0.05f, 2.2f);
         drops.gameObject.AddComponent<BloodParticleCollision>().Setup(0.28f, 0.1f, 0.3f);
         mist = Make("Blood_Mist", ZMaterials.PMist, 800, 0.05f, false, grow, false, 0, 0, false, 1.2f);
         chunks = Make("Blood_Chunks", ZMaterials.PBlood, 600, 1.8f, true, flat, true, 0.15f, 0.35f, true, 0.1f, 0.03f, 1.4f);

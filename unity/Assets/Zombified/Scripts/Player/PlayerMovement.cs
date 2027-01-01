@@ -30,6 +30,7 @@ public class PlayerMovement : MonoBehaviour
     CharacterController cc;
     float pitch, yVelocity, stamina, eyeHeight, recoilDebt, lastShotTime, stepDist, lastGroundedVel;
     bool sprinting, crouching, sprintLocked, wasGrounded = true;
+    float rootTimer;   // > 0 while the Warden's net holds you: you can look and shoot but not move
     Vector3 planarVelocity;
 
     public bool IsSprinting { get { return sprinting; } }
@@ -38,6 +39,9 @@ public class PlayerMovement : MonoBehaviour
     public bool IsGrounded { get { return cc != null && cc.isGrounded; } }
     public float StaminaPercent { get { return stamina / maxStamina; } }
     public Vector3 Velocity { get { return planarVelocity; } }
+    public bool IsRooted { get { return rootTimer > 0f; } }
+    /// <summary>Hold the player in place (the Warden's net traps you for 3 seconds).</summary>
+    public void Root(float seconds) { rootTimer = Mathf.Max(rootTimer, seconds); }
 
     void Awake()
     {
@@ -92,6 +96,7 @@ public class PlayerMovement : MonoBehaviour
     void Move()
     {
         Vector2 input = GameInput.Move;
+        if (rootTimer > 0f) { rootTimer -= Time.deltaTime; input = Vector2.zero; }
         bool wantsSprint = GameInput.Sprint && input.y > 0.1f && !crouching;
         if (sprintLocked && stamina > minStaminaToSprint) sprintLocked = false;
         sprinting = wantsSprint && !sprintLocked && stamina > 0f;
@@ -112,7 +117,7 @@ public class PlayerMovement : MonoBehaviour
                 if (impact > 0.4f && GameManager.Instance != null) GameManager.Instance.TakeDamage(Mathf.RoundToInt(impact * 25f));
             }
             yVelocity = -2f;
-            if (GameInput.JumpDown && !crouching) yVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
+            if (GameInput.JumpDown && !crouching && rootTimer <= 0f) yVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
         }
         else yVelocity += gravity * Time.deltaTime;
         wasGrounded = cc.isGrounded; lastGroundedVel = yVelocity;

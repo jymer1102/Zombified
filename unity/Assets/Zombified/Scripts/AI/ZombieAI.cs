@@ -34,6 +34,9 @@ public class ZombieAI : MonoBehaviour
     public float flinchImmunityWindow = 0.9f;
     public float flinchMinDamage = 20f;
 
+    [HideInInspector] public bool specialBusy;     // true while a boss special attack runs (BossSpecials): the normal chase / attack logic pauses
+    [HideInInspector] public float speedMul = 1f;  // 0.7 while a boss crawls through a door
+
     NavMeshAgent agent; ZombieHealth health; ZombieBody body;
     Transform playerTarget; PlayerMovement playerMovement; HeadlampController lamp;
     Vector3 patrolTarget, investigatePos, lastKnownPos;
@@ -55,6 +58,7 @@ public class ZombieAI : MonoBehaviour
         var tier = health != null ? health.tier : ZombieHealth.ZombieTier.Regular;
         if (tier == ZombieHealth.ZombieTier.Strong) { scale = 1.2f; spd = 3.1f; dmg = 22; }
         else if (tier == ZombieHealth.ZombieTier.Boss) { scale = 1.6f; spd = 3.5f; dmg = 38; attackRadius = 2.4f; }
+        else if (tier == ZombieHealth.ZombieTier.Crawler) { scale = 0.9f; spd = 3.45f; dmg = 11; attackRadius = 1.5f; }   // eight limbs, low, a little faster than a walker
         else attackRadius = 1.9f;
         float lvl = GameManager.Instance != null ? GameManager.Instance.currentLevel : 1;
         chaseSpeed = spd * Random.Range(0.88f, 1.18f) * (1f + 0.04f * (lvl - 1));
@@ -64,6 +68,8 @@ public class ZombieAI : MonoBehaviour
         agent.stoppingDistance = attackRadius * 0.7f; agent.avoidancePriority = Random.Range(25, 75);
         agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
 
+        specialBusy = false; speedMul = 1f;
+        { var bs = GetComponent<BossSpecials>(); if (tier == ZombieHealth.ZombieTier.Boss) { if (bs == null) bs = gameObject.AddComponent<BossSpecials>(); bs.enabled = true; } else if (bs != null) bs.enabled = false; }
         currentState = AIState.Idle; attackTimer = 0.5f; flinchTimer = 0f; flinchImmunity = 0f; winding = false; lostTimer = 0f;
         groanTimer = Random.Range(2f, 6f); senseTimer = (sensePhase++ % 8) * 0.02f;
         FindPlayerTarget();
@@ -86,6 +92,7 @@ public class ZombieAI : MonoBehaviour
     {
         if (currentState == AIState.Dead) return;
         if (GameManager.Instance != null && GameManager.Instance.isGameOver) { Halt(); return; }
+        if (specialBusy) return;
         if (playerTarget == null) { FindPlayerTarget(); if (playerTarget == null) return; }
 
         float dt = Time.deltaTime;
@@ -187,14 +194,19 @@ public class ZombieAI : MonoBehaviour
     void Chase(float dt)
     {
         if (sensedNow) lostTimer = 0f; else lostTimer += dt;
-        Vector3 target = sensedNow ? playerTarget.position : lastKnownPos;
+        // Once a zombie is on your trail it stays on it - through doors and up and down stairs - for ~14 s after it last saw or heard you.
+        // Only a player who goes quiet (crouched, headlamp off) can shake it off.
+        bool stealthy = playerMovement != null && playerMovement.IsCrouching && (lamp == null || !lamp.IsHeadlampActive());
+        bool tracking = !sensedNow && !stealthy && lostTimer < 14f && Vector3.Distance(transform.position, playerTarget.position) < 45f;
+        if (tracking) lastKnownPos = playerTarget.position;
+        Vector3 target = (sensedNow || tracking) ? playerTarget.position : lastKnownPos;
 
         repathTimer -= dt;
-        if (repathTimer <= 0f) { repathTimer = 0.18f; Go(target, chaseSpeed); }
+        if (repathTimer <= 0f) { repathTimer = 0.18f; Go(target, chaseSpeed * speedMul); }
 
         float d = Vector3.Distance(transform.position, playerTarget.position);
         if (d <= attackRadius && sensedNow) { currentState = AIState.Attack; winding = false; return; }
-        if (lostTimer > 6f) { investigatePos = lastKnownPos; investigateTimer = 0f; currentState = AIState.Investigate; Go(investigatePos, chaseSpeed * 0.7f); }
+        if (lostTimer > (stealthy ? 6f : 16f)) { investigatePos = lastKnownPos; investigateTimer = 0f; currentState = AIState.Investigate; Go(investigatePos, chaseSpeed * 0.7f); }
     }
 
     void Attack(float dt)

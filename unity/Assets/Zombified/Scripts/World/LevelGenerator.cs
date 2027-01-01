@@ -8,7 +8,7 @@ using UnityEngine.UI;
 /// street props, cars, barrels, ammo, supply station, perimeter, and bakes the NavMesh.
 /// Seeded by level number so every level has its own layout.
 /// </summary>
-public class LevelGenerator : MonoBehaviour
+public partial class LevelGenerator : MonoBehaviour
 {
     public int level = 1;
     public Vector3 playerStart = new Vector3(0, 0.1f, -44f);
@@ -27,6 +27,8 @@ public class LevelGenerator : MonoBehaviour
     public void Generate(bool bakeNav = true)
     {
         rng = new System.Random(1337 + level * 91);
+        drng = new System.Random(9100 + level * 53);   // cosmetic randomness only, so the map layout stays exactly what it was
+        slots.Clear(); infos.Clear(); explosivePos.Clear();
         root = new GameObject("World").transform;
         Ground(); Perimeter(); SupplyStation();
         float[] g = { -30f, 0f, 30f };
@@ -38,6 +40,7 @@ public class LevelGenerator : MonoBehaviour
             Building(new Vector3(x + R(-1.5f, 1.5f), 0, z + R(-1.5f, 1.5f)));
         }
         StreetLamps(); Cars(); Barrels(); Clutter(); Pickups();
+        Decorate();
         Physics.SyncTransforms();
         if (bakeNav) { BakeNavMesh(); MakeSpawnPoints(); }
     }
@@ -75,7 +78,8 @@ public class LevelGenerator : MonoBehaviour
     // ------------------------------------------------------------ ground & boundaries
     void Ground()
     {
-        Box("Ground", new Vector3(0, -0.5f, 0), new Vector3(Half * 2 + 30f, 1f, Half * 2 + 30f), ZMaterials.Asphalt, SurfaceType.Dirt, true, 4f);
+        string gm = ZMaterials.TryGet(ZMaterials.Ground) != null ? ZMaterials.Ground : ZMaterials.Asphalt;   // the brown ground texture (Art/Surfaces) once Setup has been re-run
+        Box("Ground", new Vector3(0, -0.5f, 0), new Vector3(Half * 2 + 30f, 1f, Half * 2 + 30f), gm, SurfaceType.Dirt, true, 4f);
     }
 
     void Perimeter()
@@ -104,8 +108,10 @@ public class LevelGenerator : MonoBehaviour
         Box("StationRoof", new Vector3(0, 3.35f, -36.8f), new Vector3(14.6f, 0.2f, 2.2f), ZMaterials.Roof, SurfaceType.Metal, true, 2.5f);
         Box("StationWingL", new Vector3(-7f, 1.6f, -37.2f), new Vector3(0.4f, 3.2f, 2.4f), ZMaterials.Concrete, SurfaceType.Concrete, true, 2.5f);
         Box("StationWingR", new Vector3(7f, 1.6f, -37.2f), new Vector3(0.4f, 3.2f, 2.4f), ZMaterials.Concrete, SurfaceType.Concrete, true, 2.5f);
-        Sign(new Vector3(-3.2f, 1.7f, -35.7f), "PISTOL", WeaponManager.WeaponType.Pistol, 1000, 250);
-        Sign(new Vector3(3.2f, 1.7f, -35.7f), "ASSAULT RIFLE", WeaponManager.WeaponType.AR, 2500, 400);
+        Sign(new Vector3(-5.1f, 1.7f, -35.7f), "PISTOL", WeaponManager.WeaponType.Pistol, 1000, 250);
+        Sign(new Vector3(-1.7f, 1.7f, -35.7f), "ASSAULT RIFLE", WeaponManager.WeaponType.AR, 2500, 400);
+        Sign(new Vector3(1.7f, 1.7f, -35.7f), "BODY ARMOR +50", WeaponManager.WeaponType.Pistol, 1500, 0, StorePurchaseWall.Kind.BodyArmor);
+        Sign(new Vector3(5.1f, 1.7f, -35.7f), "HEALTH REFILL", WeaponManager.WeaponType.Pistol, 250, 0, StorePurchaseWall.Kind.HealthRefill);
         var l = Lamp(new Vector3(0, 3.0f, -37f), root, 3500f, 12f, new Color(0.7f, 1f, 0.75f), false);
         var l2 = Lamp(new Vector3(0, 3.0f, -33.5f), root, 1800f, 10f, new Color(1f, 0.85f, 0.6f), true, FlickeringLight.FlickerStyle.Subtle);
         // a few supply crates in the courtyard
@@ -113,10 +119,11 @@ public class LevelGenerator : MonoBehaviour
         Barrier(new Vector3(-6f, 0, -26f), 0f); Barrier(new Vector3(6f, 0, -26f), 0f); Barrier(new Vector3(0, 0, -24f), 90f);
     }
 
-    void Sign(Vector3 pos, string label, WeaponManager.WeaponType wt, int cost, int refill)
+    void Sign(Vector3 pos, string label, WeaponManager.WeaponType wt, int cost, int refill, StorePurchaseWall.Kind? extra = null)
     {
         var plate = Box("Sign_" + label, pos, new Vector3(2.6f, 1.5f, 0.12f), ZMaterials.Sign, SurfaceType.Metal, true, 1f);
-        var wall = plate.AddComponent<WeaponPurchaseWall>(); wall.weaponToBuy = wt; wall.purchaseCost = cost; wall.ammoRefillCost = refill;
+        if (extra.HasValue) { var sw = plate.AddComponent<StorePurchaseWall>(); sw.kind = extra.Value; sw.cost = cost; }   // body armor / health refill
+        else { var wall = plate.AddComponent<WeaponPurchaseWall>(); wall.weaponToBuy = wt; wall.purchaseCost = cost; wall.ammoRefillCost = refill; }
         var cgo = new GameObject("SignText"); cgo.transform.SetParent(plate.transform, false);
         cgo.transform.localPosition = new Vector3(0, 0, -0.07f); cgo.transform.localScale = Vector3.one * 0.005f;
         var c = cgo.AddComponent<Canvas>(); c.renderMode = RenderMode.WorldSpace; c.GetComponent<RectTransform>().sizeDelta = new Vector2(480, 280);
@@ -159,13 +166,14 @@ public class LevelGenerator : MonoBehaviour
         Vector3[] dirs = { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
         float[] lens = { w, d, w, d };
         int doorSide = rng.Next(4);
+        var info = new BuildingInfo { tr = b, c = c, w = w, d = d, floors = floors, fh = fh, starts = starts, dirs = dirs, lens = lens, doorSide = doorSide, doorT = -1f };
 
         for (int f = 0; f < floors; f++)
             for (int s = 0; s < 4; s++)
             {
                 var holes = new List<Hole>();
                 float L = lens[s];
-                if (f == 0 && s == doorSide) { float dc = R(L * 0.3f, L * 0.7f); holes.Add(new Hole { x0 = dc - 0.85f, x1 = dc + 0.85f, y0 = 0f, y1 = 2.4f }); }
+                if (f == 0 && s == doorSide) { float dc = R(L * 0.3f, L * 0.7f); holes.Add(new Hole { x0 = dc - 0.85f, x1 = dc + 0.85f, y0 = 0f, y1 = 2.4f }); info.doorT = dc; }
                 int wins = rng.Next(1, 3); float last = 0.8f;
                 for (int k = 0; k < wins; k++)
                 {
@@ -173,11 +181,18 @@ public class LevelGenerator : MonoBehaviour
                     bool clash = false; foreach (var h in holes) if (wc + 1f > h.x0 - 1f && wc - 1f < h.x1 + 1f) clash = true;
                     if (clash) continue;
                     holes.Add(new Hole { x0 = wc - 0.75f, x1 = wc + 0.75f, y0 = 1.0f, y1 = 2.25f });
-                    if (Chance(0.55f)) Planks(starts[s] + dirs[s] * wc + Vector3.up * (f * fh + 1.6f), dirs[s], b);
+                    Vector3 winC = starts[s] + dirs[s] * wc + Vector3.up * (f * fh + 1.625f), winOut = Vector3.Cross(Vector3.up, dirs[s]);
+                    bool boarded = Chance(0.55f);
+                    WindowFrame(winC, dirs[s], winOut, 1.5f, 1.25f, b, boarded);
+                    if (boarded) Barricade(winC, dirs[s], winOut, 1.5f, 1.25f, b);
                     last = wc + 1.8f;
                 }
+                holes.Sort((ha, hb) => ha.x0.CompareTo(hb.x0));
+                AddSlots(info, f, s, L, holes);
                 Wall(b, starts[s], dirs[s], L, f * fh, fh, th, holes, wallMat);
+                if (f == 0 && s == doorSide && info.doorT >= 0f) DoorDetail(starts[s] + dirs[s] * info.doorT, dirs[s], Vector3.Cross(Vector3.up, dirs[s]), b);
             }
+        FacadeDetail(b, starts, dirs, lens, floors, fh, c);
 
         // upper slab with stair hole, roof
         float stairX = x0 + 0.6f, stairZ = z0 + 1.65f; const int steps = 16; float run = 0.28f, rise = (fh - 0.12f) / steps;
@@ -191,8 +206,11 @@ public class LevelGenerator : MonoBehaviour
                 float hgt = rise * (i + 1);
                 Box("Step", new Vector3(stairX + run * (i + 0.5f), 0.12f + hgt / 2, stairZ), new Vector3(run, hgt, 1.2f), ZMaterials.Concrete, SurfaceType.Concrete, true, 1f, null, b);
             }
+            StairDetail(b, stairX, stairZ, steps, run, rise);
+            info.hasStairs = true; info.stairX = stairX; info.stairZ = stairZ; info.steps = steps; info.run = run; info.rise = rise;
         }
         Box("Roof", new Vector3(c.x, floors * fh + 0.15f, c.z), new Vector3(w + 0.6f, 0.3f, d + 0.6f), ZMaterials.Roof, SurfaceType.Concrete, true, 3f, null, b);
+        RoofDetail(b, c, w, d, floors, fh);
 
         // interior partition with a doorway
         { var holes = new List<Hole>(); float dc = R(2f, w - 2f); holes.Add(new Hole { x0 = dc - 0.65f, x1 = dc + 0.65f, y0 = 0, y1 = 2.3f });
@@ -224,6 +242,7 @@ public class LevelGenerator : MonoBehaviour
             }
         }
         interiorPoints.Add(new Vector3(c.x, 1f, c.z));
+        infos.Add(info);
         if (Chance(0.8f)) PickupAt(new Vector3(R(x0 + 1.5f, x1 - 1.5f), 0.12f, R(z0 + 1.5f, z1 - 1.5f)));
     }
 
@@ -233,21 +252,22 @@ public class LevelGenerator : MonoBehaviour
         Box("UpperSlab", new Vector3((xa + xb) / 2, topY - 0.15f, (za + zb) / 2), new Vector3(xb - xa, 0.3f, zb - za), ZMaterials.Concrete, SurfaceType.Concrete, true, 2f, null, parent);
     }
 
-    void Planks(Vector3 center, Vector3 dir, Transform parent)
-    {
-        var rot = Quaternion.LookRotation(dir);
-        Box("Plank", center + Vector3.up * 0.25f, new Vector3(0.04f, 0.18f, 1.7f), ZMaterials.Wood, SurfaceType.Wood, false, 1f, rot * Quaternion.Euler(0, 0, R(-8, 8)), parent);
-        Box("Plank", center - Vector3.up * 0.15f, new Vector3(0.04f, 0.18f, 1.7f), ZMaterials.Wood, SurfaceType.Wood, false, 1f, rot * Quaternion.Euler(0, 0, R(-8, 8)), parent);
-    }
-
     // ------------------------------------------------------------ props
     void Crate(Vector3 pos, float s, Transform parent = null)
     {
         Box("Crate", pos + Vector3.up * (s / 2), Vector3.one * s, ZMaterials.Crate, SurfaceType.Wood, true, 1f, Quaternion.Euler(0, R(0, 90), 0), parent);
     }
 
+    // explosive barrels blow up in a 7 m radius: no two are ever closer than 9 m, so one shot can not set off a whole chain
+    readonly List<Vector3> explosivePos = new List<Vector3>();
+    bool TooCloseToExplosive(Vector3 p) { foreach (var q in explosivePos) if (Vector2.Distance(new Vector2(p.x, p.z), new Vector2(q.x, q.z)) < 9f) return true; return false; }
+    /// <summary>true when nothing solid is within r of this spot (so props never overlap anything). Needs Physics.SyncTransforms() first.</summary>
+    bool SpotFree(Vector3 p, float r) { return !Physics.CheckSphere(new Vector3(p.x, 0.2f + r, p.z), r, ~0, QueryTriggerInteraction.Ignore); }
+
     void Barrel(Vector3 pos, bool explosive, Transform parent = null)
     {
+        if (explosive && TooCloseToExplosive(pos)) explosive = false;
+        if (explosive) explosivePos.Add(pos);
         var go = Cylinder(explosive ? "BarrelExplosive" : "Barrel", pos + Vector3.up * 0.45f, 0.6f, 0.9f, explosive ? ZMaterials.BarrelRed : ZMaterials.BarrelGray, SurfaceType.Metal, true, parent);
         if (explosive) go.AddComponent<ExplosiveBarrel>();
     }
@@ -257,18 +277,30 @@ public class LevelGenerator : MonoBehaviour
     void Plaza(Vector3 c)
     {
         Slab(new Vector3(c.x, 0.05f, c.z), new Vector3(25f, 0.1f, 25f), ZMaterials.Sidewalk);
-        // a burnt-out bus in the middle
-        var bus = new GameObject("Bus").transform; bus.SetParent(root, false); bus.position = c; bus.rotation = Quaternion.Euler(0, R(-20, 20), 0);
-        Box("BusBody", c + new Vector3(0, 1.4f, 0), new Vector3(2.6f, 2.4f, 10.5f), ZMaterials.Rust, SurfaceType.Metal, true, 2f, bus.rotation, bus);
-        Box("BusRoof", c + new Vector3(0, 2.7f, 0), new Vector3(2.5f, 0.1f, 10.3f), ZMaterials.Metal, SurfaceType.Metal, false, 2f, bus.rotation, bus);
-        foreach (float zz in new[] { -3.6f, 3.6f }) foreach (float xx in new[] { -1.3f, 1.3f })
+        // open-ended rusty cargo container: walk straight through it
+        var box = new GameObject("CargoContainer").transform; box.SetParent(root, false); box.position = c; box.rotation = Quaternion.Euler(0, R(-20, 20), 0);
+        void P(float x, float y, float z, float w, float h, float d, bool rust = true, bool solid = false) =>
+            Box("Container", c + box.rotation * new Vector3(x, y, z), new Vector3(w, h, d), rust ? ZMaterials.Rust : ZMaterials.Metal, SurfaceType.Metal, solid, 2f, box.rotation, box);
+        foreach (float s in new[] { -1f, 1f })
         {
-            var wheel = Cylinder("Wheel", c + bus.rotation * new Vector3(xx, 0.5f, zz), 1f, 0.3f, ZMaterials.Rubber, SurfaceType.Concrete, false, bus);
-            wheel.transform.rotation = bus.rotation * Quaternion.Euler(0, 0, 90);
+            P(s * 1.64f, 1.4f, 0, 0.12f, 2.6f, 10.5f, true, true);
+            for (float z = -4.9f; z <= 4.91f; z += 0.44f) { P(s * 1.73f, 1.4f, z, 0.07f, 2.4f, 0.2f); P(s * 1.55f, 1.4f, z, 0.07f, 2.4f, 0.2f); }
+            foreach (float y in new[] { 0.18f, 2.66f }) P(s * 1.67f, y, 0, 0.16f, 0.16f, 10.6f, false);
+            foreach (float e in new[] { -1f, 1f })
+            {
+                P(s * 1.66f, 1.4f, e * 5.25f, 0.2f, 2.7f, 0.2f, false, true);
+                P(s * 1.82f, 1.38f, e * 4.4f, 0.08f, 2.5f, 1.55f, true, true);
+                foreach (float dz in new[] { -0.4f, 0.05f, 0.45f }) P(s * 1.89f, 1.38f, e * 4.4f + dz, 0.05f, 2.55f, 0.05f, false);
+            }
         }
-        for (int i = 0; i < 5; i++) { float a = i * 72f * Mathf.Deg2Rad + 0.3f; Barrel(c + new Vector3(Mathf.Cos(a) * 7.5f, 0, Mathf.Sin(a) * 7.5f), i % 2 == 0); }
+        P(0, 2.74f, 0, 3.4f, 0.1f, 10.5f);
+        for (float z = -4.8f; z <= 4.81f; z += 0.6f) P(0, 2.82f, z, 3.2f, 0.06f, 0.25f);
+        foreach (float e in new[] { -1f, 1f }) P(0, 2.66f, e * 5.25f, 3.5f, 0.2f, 0.2f, false);
+        foreach (var k in new[] { new Vector3(-1.15f, 0.8f, -2.6f), new Vector3(1.15f, 0.8f, 2.2f) }) Crate(c + box.rotation * new Vector3(k.x, 0, k.z), k.y, box);
+
+        for (int i = 0; i < 3; i++) { float a = i * 120f * Mathf.Deg2Rad + 0.6f; Barrel(c + new Vector3(Mathf.Cos(a) * 9.8f, 0, Mathf.Sin(a) * 9.8f), true); }   // 3 barrels, 17 m apart
         for (int i = 0; i < 4; i++) Crate(c + new Vector3(R(-9, 9), 0, R(-9, 9)), R(0.8f, 1.3f));
-        Lamp(c + new Vector3(0, 6.5f, 0), root, 5000f, 20f, new Color(1f, 0.8f, 0.55f), true, FlickeringLight.FlickerStyle.Dying);
+        // (the light that used to hang in mid-air above the bus is gone: every light in the street is on a lamp post, a car or a building)
     }
 
     void StreetLamps()
@@ -319,21 +351,24 @@ public class LevelGenerator : MonoBehaviour
 
     void Barrels()
     {
-        int n = 6 + level * 2;
-        for (int i = 0; i < n; i++)
+        int n = 5 + level;
+        Physics.SyncTransforms();
+        for (int i = 0; i < n * 3; i++)
         {
+            if (explosivePos.Count >= n) break;
             Vector3 p = new Vector3(Pick(-15f, 15f) + R(-2.5f, 2.5f), 0, R(-42f, 42f)); if (Chance(0.5f)) p = new Vector3(R(-42f, 42f), 0, Pick(-15f, 15f) + R(-2.5f, 2.5f));
-            if (Vector3.Distance(p, playerStart) < 8f) continue;
-            Barrel(p, Chance(0.45f));
+            if (Vector3.Distance(p, playerStart) < 8f || TooCloseToExplosive(p) || !SpotFree(p, 0.8f)) continue;
+            Barrel(p, true);
         }
     }
 
     void Clutter()
     {
+        Physics.SyncTransforms();
         for (int i = 0; i < 14; i++)
         {
             Vector3 p = new Vector3(R(-44f, 44f), 0, R(-44f, 44f));
-            if (Vector3.Distance(p, playerStart) < 8f) continue;
+            if (Vector3.Distance(p, playerStart) < 8f || !SpotFree(p, 1.0f)) continue;
             if (Mathf.Abs(Mathf.Repeat(p.x + 30f, 30f) - 15f) > 6f && Mathf.Abs(Mathf.Repeat(p.z + 30f, 30f) - 15f) > 6f) continue; // only on roads
             if (Chance(0.5f)) Barrier(p, R(0, 180)); else Crate(p, R(0.7f, 1.2f));
         }

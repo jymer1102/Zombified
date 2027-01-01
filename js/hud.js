@@ -25,10 +25,25 @@ export class Hud {
     this.e = { hp: $('hp'), ammo: $('ammo'), wname: $('wname'), gren: $('gren'), level: $('level'), kills: $('kills'), score: $('score'), stam: $('stam'), prompt: $('prompt'), banner: $('banner'), hm: $('hitmarker'), pop: $('popups'), nums: $('numbers'), blood: $('bloodv'), dark: $('darkv'), pulse: $('pulsev'), splats: $('splats'), cross: $('crosshair'), dot: $('reddot'), scope: $('scope'), stamb: $('stambg'), daybox: $('daybox'), daytime: $('daytime'), skip: $('skipday'), mm: $('minimap'), hid: $('stealth') };
     this.mmCtx = this.e.mm.getContext('2d'); this.mmStatic = document.createElement('canvas'); this.mmStatic.width = this.mmStatic.height = 170; this.mmDirty = true; this.onSkip = null; this.e.skip.addEventListener('click', () => this.onSkip && this.onSkip());
     this.floaters = []; this.free = []; this.camera = null; this.v = new THREE.Vector3(); this.flash = 0; this.persist = 0; this.pulse = 0; this.lastSpread = -1; this.cache = {}; this.splatImgs = []; this.splatPool = [];
-    for (let i = 0; i < 4; i++) this.splatImgs.push(bloodSplatCanvas(256, 100 + i).toDataURL());
+    // the same wet blood pictures as the blood on the ground and walls (images/art/decals), not flat painted blobs
+    for (const n of ['blood_0', 'blood_1', 'blood_2', 'blood_3', 'blood_4', 'blood_wall_0', 'blood_wall_1', 'blood_wall_2']) this.splatImgs.push('images/art/decals/' + n + '.webp');
+    this.initExtras();
     this.bannerT = 0; this.wbar = $('wbar'); this.rring = $('rring'); this.slots = {}; this.rp = -1;
     for (const [name] of SLOTS) { const d = document.createElement('div'); d.className = 'wslot locked'; const n = document.createElement('i'), cv = weaponIcon(name), e = document.createElement('em'); d.append(n, cv, e); this.wbar.appendChild(d); this.slots[name] = { d, n, e }; }
   }
+  /** armor readout, the dialogue box (the dying survivor), and the screen overlays for a net and a death cloud */
+  initExtras() {
+    const root = document.getElementById('hud'); if (!root) return;
+    const mk = (id, css, html = '') => { const d = document.createElement('div'); d.id = id; d.style.cssText = css; d.innerHTML = html; root.appendChild(d); return d; };
+    this.armorEl = mk('armorbox', "position:absolute;left:46px;bottom:178px;font-family:var(--typed,monospace);color:#9ad0ff;letter-spacing:3px;font-size:20px;display:none;text-shadow:0 2px 4px #000;", 'ARMOR <b id="armorv" style="font-size:30px">0</b><div style="width:150px;height:6px;background:#0007;margin-top:2px"><i id="armorbar" style="display:block;height:100%;width:0;background:#6fb4ff"></i></div>');
+    this.subEl = mk('subtitle', "position:absolute;left:50%;bottom:17%;transform:translateX(-50%);width:min(900px,86vw);text-align:center;font-family:var(--typed,monospace);font-size:30px;line-height:1.3;color:#f0ece0;text-shadow:0 2px 6px #000,0 0 14px #000;display:none;pointer-events:none;");
+    this.netEl = mk('netv', "position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;background:repeating-linear-gradient(45deg,transparent 0 22px,rgba(210,200,170,.55) 22px 25px),repeating-linear-gradient(-45deg,transparent 0 22px,rgba(210,200,170,.55) 22px 25px),radial-gradient(ellipse at center,transparent 25%,rgba(0,0,0,.65) 120%);", '<div style="position:absolute;top:30%;width:100%;text-align:center;font-family:var(--horror,serif);font-size:64px;color:#e8dcc0;text-shadow:0 0 12px #000">TRAPPED</div>');
+    this.gasEl = mk('gasv', "position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .2s;background:radial-gradient(ellipse at center,rgba(0,0,0,.25) 15%,rgba(2,6,2,.95) 110%);");
+  }
+  armor(a) { if (!this.armorEl) return; const v = Math.max(0, Math.round(a)); if (this.cache.arm === v) return; this.cache.arm = v; this.armorEl.style.display = v > 0 ? 'block' : 'none'; document.getElementById('armorv').textContent = v; document.getElementById('armorbar').style.width = Math.min(100, v * 2) + '%'; }
+  /** dialogue / subtitle text ('' hides it); `who` is the speaker's name; html allowed for the *cough* style notes */
+  subtitle(who, html) { if (!this.subEl) return; const key = who + '|' + html; if (this.cache.sub === key) return; this.cache.sub = key; if (!html) { this.subEl.style.display = 'none'; return; } this.subEl.style.display = 'block'; this.subEl.innerHTML = (who ? '<div style="font-size:18px;letter-spacing:4px;color:#c9a14a;margin-bottom:4px">' + who + '</div>' : '') + html; }
+  status(net, gas) { if (!this.netEl) return; const n = net ? 1 : 0, g = gas ? 1 : 0; if (this.cache.net !== n) { this.cache.net = n; this.netEl.style.opacity = n; } if (this.cache.gas !== g) { this.cache.gas = g; this.gasEl.style.opacity = g; } }
   // weapon bar: one square per weapon (knife / pistol / rifle / shotgun / sniper / RPG) with the key that selects each one; the selected one is highlighted
   weaponBar(P, binds) {
     for (const [name, act] of SLOTS) {
@@ -43,18 +58,23 @@ export class Hud {
   health(hp, max) { this.set('hp', String(Math.max(0, Math.round(hp)))); const p = hp / max; this.e.hp.style.color = p < 0.3 ? '#e02020' : ''; this.persist = p < 0.5 ? (0.55 * (1 - p / 0.5)) : 0; }
   ammo(a, sub, empty) { this.set('ammo', a, 'innerHTML'); this.set('wname', sub); this.e.ammo.style.color = empty ? '#e02020' : ''; }
   grenades(n, max = 8) { this.set('gren', 'GRENADES  x' + n + ' / ' + max); }
-  stats(level, kills, need, score, boss) { this.set('level', 'LEVEL ' + level + ' / 25'); this.set('kills', boss || 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
+  stats(level, kills, need, score, boss) { this.set('level', 'WAVE ' + level + ' / 25'); this.set('kills', boss || 'KILLS  ' + kills + ' / ' + need); this.set('score', '$ ' + score); }
   stealth(on) { if (this.cache.hid !== on) { this.cache.hid = on; this.e.hid.classList.toggle('hidden', !on); } }
   stamina(p, cooling = false) { const v = Math.round(clamp(p, 0, 1) * 100) / 100; if (this.cache.st !== v) { this.cache.st = v; this.e.stam.style.transform = `scaleX(${v})`; } if (this.cache.cool !== cooling) { this.cache.cool = cooling; this.e.stamb.classList.toggle('cool', cooling); } }
-  // Scoped weapons (assault rifle, sniper): while aiming down the sights the crosshair is gone and only the red dot is left; the sniper also shows the scope overlay.
-  spread(deg, ads, knife, scoped = false, scopeAmt = 0) {
-    const px = Math.round(6 + deg * 22); if (px !== this.lastSpread) { this.lastSpread = px; this.e.cross.style.setProperty('--gap', px + 'px'); }
-    this.e.cross.style.opacity = scoped ? 0 : knife ? 0.5 : ads ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife);
-    if (this.cache.dot !== scoped) { this.cache.dot = scoped; this.e.dot.style.display = scoped ? 'block' : 'none'; }
+  // Crosshair. The four arrows sit a bit further apart than they used to and open up with the weapon's spread.
+  // Pump shotgun: a ring shows the real pellet cone (the spread angle projected onto the screen), and the arrows sit on that ring.
+  // Scoped weapons (assault rifle, sniper): while aiming down the sights the crosshair is gone; the rifle shows a red dot, the sniper the scope overlay.
+  spread(deg, ads, knife, scoped = false, scopeAmt = 0, cur = '') {
+    const shotgun = cur === 'shotgun' && !knife; let gap;
+    if (shotgun && this.camera) { const fov = this.camera.fov * Math.PI / 180, r = Math.tan(deg * Math.PI / 180) / Math.tan(fov / 2) * innerHeight / 2; gap = Math.max(14, Math.round(r)); this.e.cross.style.setProperty('--ring', gap + 'px'); }
+    else gap = Math.round(10 + deg * 26);
+    if (gap !== this.lastSpread) { this.lastSpread = gap; this.e.cross.style.setProperty('--gap', gap + 'px'); }
+    this.e.cross.style.opacity = scoped ? 0 : knife ? 0.5 : ads && !shotgun ? 0.3 : 0.9; this.e.cross.classList.toggle('knife', !!knife); this.e.cross.classList.toggle('shotgun', shotgun);
+    const dot = scoped && cur !== 'sniper'; if (this.cache.dot !== dot) { this.cache.dot = dot; this.e.dot.style.display = dot ? 'block' : 'none'; }
     const sa = Math.round(scopeAmt * 20) / 20; if (this.cache.scope !== sa) { this.cache.scope = sa; this.e.scope.style.opacity = sa; }
   }
-  /** the daylight break between two nights */
-  day(on, secs, label) { if (this.cache.dayOn !== on) { this.cache.dayOn = on; this.e.daybox.classList.toggle('hidden', !on); } if (on) { const t = 'NEXT NIGHT IN ' + Math.max(0, Math.ceil(secs)) + 's'; if (this.cache.dayT !== t) { this.cache.dayT = t; this.e.daytime.textContent = t; } if (this.cache.dayK !== label) { this.cache.dayK = label; this.e.skip.textContent = 'SKIP DAY  [' + label + ']'; } } }
+  /** the daylight break between two waves */
+  day(on, secs, label) { if (this.cache.dayOn !== on) { this.cache.dayOn = on; this.e.daybox.classList.toggle('hidden', !on); } if (on) { const t = 'NEXT WAVE IN ' + Math.max(0, Math.ceil(secs)) + 's'; if (this.cache.dayT !== t) { this.cache.dayT = t; this.e.daytime.textContent = t; } if (this.cache.dayK !== label) { this.cache.dayK = label; this.e.skip.textContent = 'SKIP DAY  [' + label + ']'; } } }
   // ---- minimap (top right): the streets and buildings, the stores, you, and the boss when it is out ----
   minimapStatic(world) {
     const c = this.mmStatic.getContext('2d'), S = 1.7, X = (x) => 85 - x * S, Z = (z) => 85 - z * S; c.clearRect(0, 0, 170, 170);
@@ -76,7 +96,7 @@ export class Hud {
   prompt(t) { this.e.prompt.textContent = t; this.e.prompt.style.display = t ? 'block' : 'none'; }
   banner(text, secs = 3, color = '#c01818', long = false) { const b = this.e.banner; b.textContent = text; b.style.color = color; b.classList.toggle('long', !!long); b.classList.remove('show'); void b.offsetWidth; b.style.setProperty('--dur', secs + 's'); b.classList.add('show'); }
   hitmarker(kill) { const h = this.e.hm; h.classList.remove('pop', 'kill'); void h.offsetWidth; h.classList.add('pop'); if (kill) h.classList.add('kill'); }
-  popup(text, color = '#fff') { const d = document.createElement('div'); d.className = 'popup'; d.textContent = text; d.style.color = color; this.e.pop.appendChild(d); setTimeout(() => d.remove(), 1400); while (this.e.pop.children.length > 4) this.e.pop.firstChild.remove(); }
+  popup(text, color = '#fff', secs = 2.2) { const d = document.createElement('div'); d.className = 'popup'; d.textContent = text; d.style.color = color; d.style.animationDuration = secs + 's'; this.e.pop.appendChild(d); setTimeout(() => d.remove(), secs * 1000); while (this.e.pop.children.length > 4) this.e.pop.firstChild.remove(); }
   hurt(strength = 1) { this.flash = Math.min(1, this.flash + strength); }
   damageNumber(p, dmg, head) {
     if (this.floaters.length > 28 || !this.camera) return; const el = this.free.pop() || document.createElement('div'); el.className = 'dnum' + (head ? ' head' : ''); el.textContent = Math.round(dmg); this.e.nums.appendChild(el);
@@ -84,8 +104,8 @@ export class Hud {
   }
   splat(n = 1) {
     for (let i = 0; i < n; i++) {
-      let el = this.splatPool.find((s) => !s.active); if (!el) { if (this.splatPool.length > 12) return; const img = document.createElement('img'); img.className = 'splat'; el = { img, active: false, t: 0 }; this.splatPool.push(el); this.e.splats.appendChild(img); }
-      el.active = true; el.t = 0; const s = img_size(); const im = el.img; im.src = this.splatImgs[(Math.random() * 4) | 0]; im.style.width = im.style.height = s + 'px'; im.style.left = rand(5, 85) + '%'; im.style.top = rand(10, 80) + '%'; im.style.transform = `translate(-50%,-50%) rotate(${rand(0, 360)}deg)`; im.style.opacity = 0.9; im.style.display = 'block';
+      let el = this.splatPool.find((s) => !s.active); if (!el) { if (this.splatPool.length > 12) return; const img = document.createElement('img'); img.className = 'splat'; el = { img, active: false, t: 0, rot: 0, slide: 0 }; this.splatPool.push(el); this.e.splats.appendChild(img); }
+      el.active = true; el.t = 0; const s = img_size(); const im = el.img; im.src = this.splatImgs[(Math.random() * this.splatImgs.length) | 0]; im.style.width = im.style.height = s + 'px'; im.style.left = rand(5, 85) + '%'; im.style.top = rand(10, 75) + '%'; el.rot = rand(-35, 35); el.slide = rand(14, 34); im.style.transform = `translate(-50%,-50%) rotate(${el.rot}deg)`; im.style.opacity = 0.95; im.style.display = 'block';
     }
     function img_size() { return rand(260, 600) * Math.min(innerWidth, 1600) / 1600; }
   }
@@ -94,7 +114,7 @@ export class Hud {
     this.e.dark.style.opacity = clamp((1 - clamp(game.player.light * 1.2, 0, 1)) * 0.55, 0, 0.7).toFixed(3);
     const p = game.health / 100; if (p < 0.3 && p > 0 && !game.over) { this.hbT = (this.hbT || 0) - dt; if (this.hbT <= 0) { this.hbT = 0.7 + 0.8 * p / 0.3; this.pulse = 1; game.audio.play('heart', { vol: 0.8, jitter: false }); } }
     this.pulse = Math.max(0, this.pulse - dt * 2.5); this.e.pulse.style.opacity = (this.pulse * 0.5).toFixed(3);
-    for (const s of this.splatPool) { if (!s.active) continue; s.t += dt; if (s.t > 5.5) { s.active = false; s.img.style.display = 'none'; continue; } s.img.style.opacity = (0.9 * (1 - s.t / 5.5)).toFixed(3); }
+    for (const s of this.splatPool) { if (!s.active) continue; s.t += dt; if (s.t > 5.5) { s.active = false; s.img.style.display = 'none'; continue; } s.img.style.opacity = (0.95 * Math.min(1, (1 - s.t / 5.5) * 1.6)).toFixed(3); s.img.style.transform = `translate(-50%, calc(-50% + ${(s.t * s.slide).toFixed(1)}px)) rotate(${s.rot}deg) scaleY(${(1 + s.t * 0.035).toFixed(3)})`; }   // it runs slowly down the glass
     for (let i = this.floaters.length - 1; i >= 0; i--) {
       const f = this.floaters[i]; f.t += dt; if (f.t > 0.9) { f.el.remove(); this.free.push(f.el); this.floaters.splice(i, 1); continue; }
       this.v.copy(f.p); this.v.project(this.camera); if (this.v.z > 1) { f.el.style.display = 'none'; continue; } f.el.style.display = 'block';

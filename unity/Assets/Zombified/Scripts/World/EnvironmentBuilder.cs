@@ -44,7 +44,7 @@ public static class EnvironmentBuilder
 
         var tone = VolumeUtil.GetOrAdd(prof, "Tonemapping"); VolumeUtil.Set(tone, "mode", "ACES");
         var bloom = VolumeUtil.GetOrAdd(prof, "Bloom");
-        VolumeUtil.Set(bloom, "intensity", 0.3f); VolumeUtil.Set(bloom, "scatter", 0.7f); VolumeUtil.Set(bloom, "threshold", 0.9f);
+        VolumeUtil.Set(bloom, "intensity", 0.42f); VolumeUtil.Set(bloom, "scatter", 0.7f); VolumeUtil.Set(bloom, "threshold", 0.9f);
         var vig = VolumeUtil.GetOrAdd(prof, "Vignette"); VolumeUtil.Set(vig, "intensity", 0.3f); VolumeUtil.Set(vig, "smoothness", 0.45f);
         var grain = VolumeUtil.GetOrAdd(prof, "FilmGrain"); VolumeUtil.Set(grain, "type", "Thin2"); VolumeUtil.Set(grain, "intensity", 0.28f); VolumeUtil.Set(grain, "response", 0.8f);
         var ca = VolumeUtil.GetOrAdd(prof, "ChromaticAberration"); VolumeUtil.Set(ca, "intensity", 0.07f);

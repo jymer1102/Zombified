@@ -8,6 +8,9 @@ public class GameManager : MonoBehaviour
     [Header("Player Stats & State")]
     public int maxHealth = 100;
     public int playerHealth = 100;
+    [Header("Body armor (bought at the supply station)")]
+    public int armor = 0;
+    public const int MaxArmor = 50;
     public int score = 0;
     public bool isGameOver = false;
 
@@ -51,8 +54,11 @@ public class GameManager : MonoBehaviour
 
     void RefreshHud()
     {
-        if (HorrorUIManager.Instance != null) HorrorUIManager.Instance.UpdateHealthText(playerHealth, maxHealth);
+        if (HorrorUIManager.Instance != null) { HorrorUIManager.Instance.UpdateHealthText(playerHealth, maxHealth); HorrorUIManager.Instance.SetArmor(armor); }
     }
+
+    public void AddArmor(int amount) { armor = Mathf.Clamp(armor + amount, 0, MaxArmor); RefreshHud(); }
+    public void RefillHealth() { playerHealth = maxHealth; RefreshHud(); }
 
     void Update()
     {
@@ -63,10 +69,21 @@ public class GameManager : MonoBehaviour
     }
     float regenTick;
 
-    public void TakeDamage(int amount)
+    public void TakeDamage(int amount) { TakeDamage(amount, false); }
+
+    /// <param name="bypassArmor">true for poison gas (the Reaper's death cloud): the vest does not help against it</param>
+    public void TakeDamage(int amount, bool bypassArmor)
     {
         if (isGameOver || transitioning || amount <= 0) return;
         if (PauseMenuController.Instance != null && PauseMenuController.Instance.IsPaused) return;
+        if (armor > 0 && !bypassArmor)   // the vest takes the hit first
+        {
+            int soak = Mathf.Min(armor, amount); armor -= soak; amount -= soak; regenDelay = 8f;
+            if (HorrorUIManager.Instance != null) HorrorUIManager.Instance.SetArmor(armor);
+            if (armor <= 0 && HitFeedbackManager.Instance != null) HitFeedbackManager.Instance.ShowPopup("ARMOR DESTROYED", new Color(1f, 0.55f, 0.3f));
+            if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.2f, 0.1f);
+            if (amount <= 0) return;
+        }
 
         playerHealth -= amount; regenDelay = 8f;
         if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.25f, 0.15f);
@@ -145,6 +162,6 @@ public class GameManager : MonoBehaviour
     {
         currentLevel = 1; currentKillsInLevel = 0; killsNeededPerLevel = GetQuotaForLevel(1);
         playerHealth = maxHealth; score = 0; isGameOver = false; transitioning = false;
-        ownedWeapons = new bool[] { true, false, false }; carriedGrenades = 2;
+        ownedWeapons = new bool[] { true, false, false }; carriedGrenades = 2; armor = 0;
     }
 }

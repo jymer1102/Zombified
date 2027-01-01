@@ -1,6 +1,7 @@
 // All textures are generated on a canvas at start-up: no image files to download.
 import * as THREE from 'three';
-import { tfbm, tnoise, smooth, clamp, Rng, TAU } from './util.js';
+import { tfbm, tnoise, noise2, smooth, clamp, Rng, TAU } from './util.js';
+import { skinPixel, facePixel } from './ztex.js';
 
 function paint(size, fn) {
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -102,16 +103,16 @@ function cordTex(size) {
   const c = paint(size, (u, v) => { const w = Math.abs(((v * 26) + Math.sin(u * 30) * 0.15) % 1 - 0.5) * 2, n = tnoise(u, v, 60, 4); h[(v * size | 0) * size + (u * size | 0)] = 1 - w; const k = (0.07 + 0.2 * (1 - w)) * (0.8 + 0.4 * n); return [k * 0.9, k * 1.1, k * 0.8]; });
   return { map: toTex(c), bump: bumpFrom(h, size) };
 }
-// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt
+// zombie skin: grey-green rot, bruise blotches, dark veins, split wounds with raw flesh, grave dirt (the painter lives in ztex.js)
 function zombieSkinTex(size, seed, tone) {
   const h = new Float32Array(size * size);
-  const c = paint(size, (u, v) => {
-    const mott = tfbm(u, v, 5, seed, 5), fine = tnoise(u, v, 120, seed + 3), bruise = smooth(0.55, 0.85, tfbm(u, v, 3, seed + 11, 4)), vein = smooth(0.84, 0.97, ridge(tfbm(u, v, 7, seed + 17, 3))) * smooth(0.3, 0.6, tfbm(u, v, 2, seed + 4, 2));
-    const wn = tfbm(u, v, 4, seed + 31, 4), wound = smooth(0.7, 0.74, wn) * (1 - smooth(0.8, 0.86, wn)), rawc = smooth(0.8, 0.9, wn);
-    let col = mix(tone[0], tone[1], mott * 0.9 + fine * 0.15); col = mix(col, [0.3, 0.17, 0.3], bruise * 0.5); col = mix(col, [0.12, 0.1, 0.22], vein * 0.8);
-    col = mix(col, [0.12, 0.02, 0.03], wound); col = mix(col, [0.45, 0.04, 0.05], rawc * 0.9); col = mix(col, [0.17, 0.12, 0.08], smooth(0.6, 0.9, tfbm(u, v, 4, seed + 41, 4)) * 0.5);
-    h[(v * size | 0) * size + (u * size | 0)] = 0.55 + 0.2 * fine - 0.35 * wound - 0.15 * vein + 0.1 * rawc; return col;
-  });
+  const c = paint(size, (u, v) => { const p = skinPixel(u, v, seed, tone); h[(v * size | 0) * size + (u * size | 0)] = p.h; return p.c; });
+  return { map: toTex(c), bump: bumpFrom(h, size) };
+}
+// the same skin with a face painted on the front of the head: sunken sockets, bags, hollow cheeks, cracked lips, blood from the eyes and mouth
+function zombieFaceTex(size, seed, tone) {
+  const h = new Float32Array(size * size);
+  const c = paint(size, (u, v) => { const p = facePixel(u, v, seed, tone); h[(v * size | 0) * size + (u * size | 0)] = p.h; return p.c; });
   return { map: toTex(c), bump: bumpFrom(h, size) };
 }
 // shirts: kind 0 = red flannel, 1 = filthy grey tee, 2 = hi-vis work shirt. All torn, blood-soaked, dirty at the hem.
@@ -162,10 +163,49 @@ export function crackCanvas(size = 256) {
   return c;
 }
 
+
+// A real wooden shipping crate, drawn once on a 2:1 canvas. Left half = a SIDE: thick frame beams, horizontal planks inset between them
+// and one diagonal brace, with nails in the beams. Right half = the LID / bottom: frame beams with the planks laid the other way.
+// World.crateGeo() maps every face of a crate onto exactly one of the halves, so a crate looks like a crate and not a plank-textured cube.
+function crateAtlas(size) {
+  const W = size * 2, H = size, mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const cv = mk(), bv = mk(), g = cv.getContext('2d'), bg = bv.getContext('2d'), im = g.createImageData(W, H), bm = bg.createImageData(W, H);
+  const FB = 0.12, BR = 0.07;                                   // frame beam width, brace half width (fractions of the face)
+  const NAILS = [[0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94], [0.06, 0.5], [0.94, 0.5], [0.5, 0.06], [0.5, 0.94]];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lid = x >= size, u = (lid ? x - size : x) / size, v = y / H;
+    const edge = Math.min(u, 1 - u, v, 1 - v), bd = lid ? 9 : Math.abs(u - v) * 0.7071;
+    let col, ht;
+    if (edge < FB || bd < BR) {                                  // a beam
+      const fr = edge < FB; let along, across;
+      if (fr) { if (Math.min(v, 1 - v) < Math.min(u, 1 - u)) { along = u; across = v; } else { along = v; across = u; } } else { along = (u + v) * 0.7071; across = (u - v) * 0.7071; }
+      const gr = noise2(along * 5, across * 90, 3) * 0.6 + noise2(along * 20, across * 220, 9) * 0.4;
+      col = mix([0.17, 0.1, 0.055], [0.37, 0.24, 0.13], gr);
+      const bev = smooth(0, 0.016, fr ? Math.min(edge, FB - edge) : BR - bd); col = [col[0] * (0.55 + 0.45 * bev), col[1] * (0.55 + 0.45 * bev), col[2] * (0.55 + 0.45 * bev)];
+      ht = 0.7 + 0.3 * bev + gr * 0.08;
+    } else {                                                     // inset planks
+      const pp = (lid ? u : v) * 5, pi = Math.floor(pp), fp = pp - pi, along = lid ? v : u;
+      const gap = fp < 0.035 || fp > 0.965, k = 0.8 + 0.4 * noise2(pi * 7.31 + 0.5, 3.7, 5);
+      const gr = noise2(along * 3 + pi * 9.3, fp * 16, 21) * 0.55 + noise2(along * 14 + pi * 5, fp * 60, 22) * 0.45;
+      col = mix([0.28, 0.17, 0.09], [0.55, 0.38, 0.2], gr * 0.7 + 0.15);
+      const ao = smooth(FB, FB + 0.07, edge) * smooth(BR, BR + 0.07, bd), f = k * (0.5 + 0.5 * ao) * (gap ? 0.22 : 1);
+      col = [col[0] * f, col[1] * f, col[2] * f]; ht = gap ? 0 : 0.3 + gr * 0.15 + 0.1 * ao;
+    }
+    for (let n = 0; n < NAILS.length; n++) if (Math.hypot(u - NAILS[n][0], v - NAILS[n][1]) < 0.014) { col = [0.5, 0.5, 0.52]; ht = 1; }
+    const dirt = smooth(0.55, 0.9, tfbm(u * 0.5 + (lid ? 0.5 : 0), v, 3, 31, 3)) * 0.4, edgeDark = smooth(0, 0.012, edge) * 0.35 + 0.65, f2 = (1 - dirt) * edgeDark;
+    const i = (y * W + x) * 4;
+    im.data[i] = clamp(col[0] * f2, 0, 1) * 255; im.data[i + 1] = clamp(col[1] * f2, 0, 1) * 255; im.data[i + 2] = clamp(col[2] * f2, 0, 1) * 255; im.data[i + 3] = 255;
+    bm.data[i] = bm.data[i + 1] = bm.data[i + 2] = clamp(ht, 0, 1) * 255; bm.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0); bg.putImageData(bm, 0, 0);
+  return { map: toTex(cv, false), bump: toTex(bv, false, false) };
+}
+
 export function buildTextures(size = 256) {
   const T = {};
   T.concrete = grunge(size, 1, [0.26, 0.26, 0.27], [0.5, 0.5, 0.5], 4, 0.35, 0.55, [0.07, 0.07, 0.065]);
   T.asphalt = grunge(size, 2, [0.06, 0.06, 0.07], [0.17, 0.17, 0.18], 6, 0.65, 0.45, [0.02, 0.02, 0.025]);
+  T.jersey = grunge(size, 21, [0.5, 0.5, 0.49], [0.77, 0.77, 0.75], 4, 0.4, 0.4, [0.34, 0.34, 0.32]);   // pale, new-ish concrete for the road barriers
   T.plaster = grunge(size, 4, [0.4, 0.37, 0.32], [0.62, 0.59, 0.53], 5, 0.3, 0.7, [0.14, 0.1, 0.06]);
   T.metal = grunge(size, 6, [0.22, 0.24, 0.27], [0.46, 0.48, 0.52], 10, 0.2, 0.35, [0.34, 0.17, 0.08]);
   T.rust = grunge(size, 7, [0.22, 0.1, 0.06], [0.5, 0.26, 0.12], 8, 0.4, 0.7, [0.07, 0.03, 0.02]);
@@ -197,13 +237,14 @@ export function buildTextures(size = 256) {
       return gap ? [col[0] * 0.2, col[1] * 0.2, col[2] * 0.2] : [col[0] * k, col[1] * k, col[2] * k];
     });
     T.wood = { map: toTex(make(5, [0.18, 0.1, 0.06], [0.42, 0.27, 0.15])), bump: bumpFrom(h, size) };
-    T.crate = { map: toTex(make(15, [0.3, 0.2, 0.1], [0.55, 0.38, 0.2])), bump: T.wood.bump };
+    T.crate = crateAtlas(size);   // (one real crate picture: frame, planks, brace, nails; see crateAtlas)
   }
   // detailed sets (small, so they are cheap even on the low preset)
   const sm = Math.min(size, 192), tiny = Math.min(size, 128);
   T.carPaint = carPaintTex(size, 31, false); T.carRust = carPaintTex(size, 37, true);
   T.gunSteel = gunSteelTex(tiny, 41, false); T.gunSteelLight = gunSteelTex(tiny, 43, true); T.polymer = polymerTex(tiny, 47); T.checker = checkerTex(tiny); T.blade = bladeTex(tiny); T.cord = cordTex(tiny);
   T.zSkin = [zombieSkinTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieSkinTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieSkinTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
+  T.zFace = [zombieFaceTex(sm, 51, [[0.3, 0.38, 0.28], [0.55, 0.6, 0.48]]), zombieFaceTex(sm, 53, [[0.38, 0.35, 0.25], [0.62, 0.55, 0.42]]), zombieFaceTex(sm, 57, [[0.28, 0.33, 0.36], [0.5, 0.56, 0.58]])];
   T.zShirt = [shirtTex(sm, 61, 0), shirtTex(sm, 63, 1), shirtTex(sm, 67, 2)]; T.zPants = [jeansTex(sm, 71, true), jeansTex(sm, 73, false)];
   return T;
 }

@@ -1,14 +1,25 @@
 // Procedural night-time street arena: geometry (merged for speed), colliders, lamps, pickups, stairs, navigation grid.
+import { pbr, lightShaft } from './pbr.js';
+import { Air } from './ambient.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, clamp, TAU } from './util.js';
 import { ctex, ammoLabelCanvas, barrelLabelCanvas, plaqueCanvas, billboardCanvas, medCanvas } from './textures.js';
-import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_OPEN, STORE_WEAPONS, GUN_LABEL } from './config.js';
+import { RARITY, ITEM_RARITY, DROP_AMOUNT, SHOP, AMMO_PRICE, AMMO_AMOUNT, STORE_OPEN, STORE_WEAPONS, STORE_EXTRAS, GUN_LABEL } from './config.js';
 import { ammoRoom } from './combat.js';
+import { CarBody, restPose, qFromEuler, qSlerp, lowestRel, comOffset } from './carphys.js';
+import { chunkTriangles, planChunk, stepChunk } from './shatter.js';
+import { artTex } from './art.js';
+import { installDecor } from './worlddecor.js';
+import { LIQUID } from './art.js';
+import { isTitanLevel } from './config.js';
+import { installSewer, SY } from './sewer.js';
+const WALL_NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }];   // outward normal of each of a building's four walls
 
 export const FH = 3.3;      // floor height
 export const HALF = 48;     // arena half-size
 const CELL = 0.5, NAV_N = 200, NAV_O = -50;
+const INNER_R = 26;   // spawn points within this distance of the map centre (square) count as the inner part of the map
 
 // ---------------- ray / box ----------------
 const _hit = { t: 0, t2: 0, nx: 0, ny: 0, nz: 0 };
@@ -27,9 +38,11 @@ export function rayBox(ox, oy, oz, dx, dy, dz, b) {
 const SURF = { concrete: 'concrete', asphalt: 'concrete', brick: 'concrete', plaster: 'concrete', roof: 'concrete', sidewalk: 'concrete', wood: 'wood', crate: 'wood', metal: 'metal', rust: 'metal', carpaint: 'metal', barrelRed: 'metal', barrelGray: 'metal', rubber: 'concrete', bulb: 'metal', dark: 'metal', glass: 'glass', tail: 'metal', head: 'metal', carRed: 'metal', carBlue: 'metal', carWhite: 'metal', carGreen: 'metal', carGray: 'metal', carYellow: 'metal', carRust: 'metal', trim: 'metal' };
 
 class Nav {
-  constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); }
+  // b0: what blocks the PLAYER (also used for spawn points); bz: what blocks a ZOMBIE: the same, except that crates and barriers do not (zombies climb over them)
+  constructor() { this.b0 = new Uint8Array(NAV_N * NAV_N); this.bz = new Uint8Array(NAV_N * NAV_N); this.b1 = new Uint8Array(NAV_N * NAV_N).fill(1); this.bS = new Uint8Array(NAV_N * NAV_N).fill(1); }
   cell(v) { return clamp(Math.floor((v - NAV_O) / CELL), 0, NAV_N - 1); }
   center(i) { return NAV_O + (i + 0.5) * CELL; }
+  centerOf(idx, out) { out.x = this.center(idx % NAV_N); out.z = this.center((idx / NAV_N) | 0); return out; }
   idx(x, z) { return this.cell(z) * NAV_N + this.cell(x); }
   // block every cell whose centre lies inside the box grown by pad (zombie radius)
   markBox(arr, c, pad, val) {
@@ -73,16 +86,26 @@ class Nav {
 export class World {
   constructor(scene, T, S, level, quality) {
     this.scene = scene; this.T = T; this.S = S; this.level = level; this.q = quality; this.game = null;
-    this.rng = new Rng(1337 + 91 * 3);            // one fixed city for the whole 25-level campaign (props are re-rolled per level)
-    this.buildings = []; this.curB = null; this.carList = []; this.stores = []; this.spinners = []; this.dropLamps = []; this.billboards = []; this.storeOpen = false; this.ripping = []; this.dayAmt = 0; this.navDirty = false;
+    this.rng = new Rng(1337 + 91 * 3);
+    this.drng = new Rng(9100 + 53 * level);        // cosmetic randomness only (set dressing, graffiti, blood): never touches the layout above
+    this.slots = []; this.decalGroups = {}; this.decorDensity = 1;            // one fixed city for the whole 25-level campaign (props are re-rolled per level)
+    this.buildings = []; this.curB = null; this.carList = []; this.stores = []; this.spinners = []; this.dropLamps = []; this.billboards = []; this.storeOpen = false; this.ripping = []; this.debris = []; this.debrisFx = 0; this.debrisHurt = 0; this.debrisSnd = 0; this.debrisShake = 0; this.dayAmt = 0; this.navDirty = false;
     this.group = new THREE.Group(); scene.add(this.group);
     this.colliders = []; this.grid = new Map(); this.stamp = 0;
     this.batches = {}; this.mats = this.makeMaterials();
+    this.climbables = [];   // low props (crates, barriers, low boxes) that zombies can haul themselves over, see Zombie.tryClimb()
     this.lamps = []; this.pickups = []; this.signs = []; this.barrels = []; this.spawn = []; this.stairs = []; this.slabRects = [];
+    this.fixtures = []; this.manholes = []; this.drains = []; this.survivor = null; this.bloodSpots = []; this.flooded = isTitanLevel(level);   // the sewers are flooded during the final fight
     this.interiors = []; this.playerStart = { x: 0, y: 0, z: -44 };
     this.lightPool = []; this.lightTimer = 0; this.shadowBudget = 0;
     const n = quality.lights; for (let i = 0; i < n; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 16, 1.6); l.userData.slot = i; scene.add(l); this.lightPool.push(l); }
     this.nav = new Nav(); this.build();
+  }
+
+  /** the graphics preset changed while playing: add or remove dynamic lights */
+  setLightCount(n) {
+    while (this.lightPool.length > n) { const l = this.lightPool.pop(); this.scene.remove(l); if (l.dispose) l.dispose(); }
+    while (this.lightPool.length < n) { const l = new THREE.PointLight(0xffd9a0, 0, 16, 1.6); l.userData.slot = this.lightPool.length; this.scene.add(l); this.lightPool.push(l); }
   }
 
   makeMaterials() {
@@ -90,10 +113,17 @@ export class World {
     const std = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t ? t.map : null, bumpMap: t ? t.bump : null, bumpScale: o.bump ?? 1.2, roughness: o.r ?? 0.85, metalness: o.m ?? 0, color: o.c ?? 0xffffff });
     m.concrete = std(T.concrete); m.roof = std(T.concrete, { c: 0x777788 }); m.sidewalk = std(T.concrete, { c: 0xe0d8cc, r: 0.8 });
     m.asphalt = std(T.asphalt, { r: 0.42, m: 0.08, bump: 0.8 }); m.brick = std(T.brick, { bump: 2 }); m.plaster = std(T.plaster, { r: 0.95 });
-    m.wood = std(T.wood); m.crate = std(T.crate); m.metal = std(T.metal, { r: 0.45, m: 0.7 }); m.rust = std(T.rust, { r: 0.7, m: 0.4 });
+    m.wood = std(T.wood); m.crate = std(T.crate, { bump: 1.8, r: 0.9 }); m.jersey = std(T.jersey, { r: 0.92, bump: 0.7 }); m.metal = std(T.metal, { r: 0.45, m: 0.7 }); m.rust = std(T.rust, { r: 0.7, m: 0.4 });
+    {   // hand-made art (images/art): the brown ground and weathered boards; each fills in when its picture has loaded
+      const gt = artTex('surfaces/ground.jpg', { repeat: true }), gn = artTex('surfaces/ground_n.jpg', { srgb: false, repeat: true }), pt = artTex('surfaces/plank.jpg', { repeat: true }), pn = artTex('surfaces/plank_n.jpg', { srgb: false, repeat: true });
+      m.ground = new THREE.MeshStandardMaterial({ map: gt, normalMap: gn, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.92, metalness: 0 });
+      const board = (c, r) => new THREE.MeshStandardMaterial({ map: pt, normalMap: pn, normalScale: new THREE.Vector2(0.9, 0.9), color: c, roughness: r, metalness: 0 });
+      m.plank0 = board(0xffffff, 0.8); m.plank1 = board(0xb8aea3, 0.85); m.plank2 = board(0xffe6d0, 0.75); m.frame = board(0xffb880, 0.7);   // frame = the rust-brown painted wood
+    }
+    for (const [k, t, n] of [['concrete', T.concrete, 0.8], ['sidewalk', T.concrete, 0.8], ['asphalt', T.asphalt, 0.6], ['brick', T.brick, 1.3], ['plaster', T.plaster, 0.6], ['wood', T.wood, 0.8], ['crate', T.crate, 1.1], ['metal', T.metal, 0.5], ['rust', T.rust, 1.2]]) pbr(m[k], t, n);
     m.carpaint = std(T.metal, { r: 0.3, m: 0.6, c: 0x4a6d96 }); m.rubber = std(null, { c: 0x080808, r: 0.9 });
     m.barrelRed = std(T.metal, { r: 0.4, m: 0.6, c: 0xd02010 }); m.barrelGray = std(T.metal, { r: 0.5, m: 0.7, c: 0x889088 });
-    m.bulb = new THREE.MeshBasicMaterial({ color: 0xffe2a8 }); m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
+    m.bulb = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe2a8).multiplyScalar(2.6) });   // HDR, so it blooms m.dark = std(null, { c: 0x111111, r: 0.6, m: 0.5 });
     // cars: metallic flaked paint in several colours, a rusted wreck, chrome-ish trim and lights
     const paint = (t, c) => std(t, { r: 0.28, m: 0.6, c, bump: 0.5 });
     m.carRed = paint(T.carPaint, 0x8a1a16); m.carBlue = paint(T.carPaint, 0x2b4a7c); m.carWhite = paint(T.carPaint, 0xc9c9c2); m.carGreen = paint(T.carPaint, 0x2c5a3c); m.carGray = paint(T.carPaint, 0x5c6066); m.carYellow = paint(T.carPaint, 0xb89a1e); m.carRust = paint(T.carRust, 0x9a7050);
@@ -131,7 +161,7 @@ export class World {
   resolve(p, r, feet, height, step = 0.38, skipCars = false) {
     let hit = false;
     this.query(p.x - r, p.z - r, p.x + r, p.z + r, (c) => {
-      if (c.y1 <= feet + step || c.y0 >= feet + height || (skipCars && c.car)) return;
+      if (c.y1 <= feet + step || c.y0 >= feet + height || (skipCars && (c.car || c.climb))) return;
       const nx = clamp(p.x, c.x0, c.x1), nz = clamp(p.z, c.z0, c.z1); let dx = p.x - nx, dz = p.z - nz; const d2 = dx * dx + dz * dz;
       if (d2 >= r * r) return; hit = true;
       if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; p.x += dx * k; p.z += dz * k; }
@@ -140,7 +170,8 @@ export class World {
     return hit;
   }
   groundAt(x, z, r, feet) {
-    let g = 0; this.query(x - r, z - r, x + r, z + r, (c) => {
+    // (down in the sewer the street at y = 0 is not the floor: the sewer floor is)
+    let g = feet < -2 ? -40 : 0; this.query(x - r, z - r, x + r, z + r, (c) => {
       if (c.y1 > g && c.y1 <= feet + 0.42) { const nx = clamp(x, c.x0, c.x1), nz = clamp(z, c.z0, c.z1); if ((x - nx) * (x - nx) + (z - nz) * (z - nz) < r * r) g = c.y1; }
     });
     return g;
@@ -167,8 +198,8 @@ export class World {
     return best;
   }
   los(ax, ay, az, bx, by, bz) {
-    const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders;
-    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < 0.3) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
+    const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1, cs = this.colliders, lowY = ay < -2 || by < -2 ? -6 : 0.3;   // (underground: the sewer walls count; on the street they are ignored)
+    for (let i = 0; i < cs.length; i++) { const c = cs[i]; if (c.dead || c.y1 < lowY) continue; const h = rayBox(ax, ay, az, dx / d, dy / d, dz / d, c); if (h && h.t < d - 0.2) return false; }
     return true;
   }
 
@@ -178,15 +209,23 @@ export class World {
     for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / m, uv.getY(i) * dims[f][1] / m); }
     return g;
   }
+  /** a box whose faces show the crate picture once: the four sides use the left half of the crate texture, the top and bottom the right half */
+  crateGeo(w, h, d) {
+    const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
+    for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k, lid = f === 2 || f === 3; uv.setX(i, lid ? 0.5 + uv.getX(i) * 0.5 : uv.getX(i) * 0.5); }
+    return g;
+  }
   // geometry is batched per material (and per building, so a whole building can be torn off later)
   batch(mat) { const k = this.curB ? mat + '#' + this.curB.id : mat; return this.batches[k] || (this.batches[k] = []); }
   decor(obj) { if (this.curB) { obj.position.x -= this.curB.cx; obj.position.z -= this.curB.cz; this.curB.pivot.add(obj); } else this.group.add(obj); }
   box(mat, cx, cy, cz, w, h, d, o = {}) {
-    const g = this.boxGeo(w, h, d, o.uv || 2);
+    const g = mat === 'crate' ? this.crateGeo(w, h, d) : this.boxGeo(w, h, d, o.uv || 2);
     if (o.rx) g.rotateX(o.rx); if (o.ry) g.rotateY(o.ry); g.translate(cx, cy, cz); this.batch(mat).push(g);
     if (o.collide === false) return null;
     const ry = o.ry || 0, ex = Math.abs(Math.cos(ry)) * w / 2 + Math.abs(Math.sin(ry)) * d / 2, ez = Math.abs(Math.sin(ry)) * w / 2 + Math.abs(Math.cos(ry)) * d / 2;
-    return this.addCollider({ x0: cx - ex, x1: cx + ex, y0: cy - h / 2, y1: cy + h / 2, z0: cz - ez, z1: cz + ez, surf: o.surf || SURF[mat] || 'concrete' });
+    const c = this.addCollider({ x0: cx - ex, x1: cx + ex, y0: cy - h / 2, y1: cy + h / 2, z0: cz - ez, z1: cz + ez, surf: o.surf || SURF[mat] || 'concrete' });
+    if (o.climb) { c.climb = true; this.climbables.push({ state: 'rest', cols: [c], prop: true }); }   // same shape as a car: Zombie.tryClimb() treats both alike
+    return c;
   }
   cyl(mat, x, y, z, r, h, o = {}) {
     const g = new THREE.CylinderGeometry(r, r, h, 12); g.translate(x, y, z); this.batch(mat).push(g);
@@ -230,29 +269,31 @@ export class World {
     const r = this.rng;
     this.makeDropLamps();
     this.ground(); this.perimeter(); this.station();
-    const g = [-30, 0, 30], STORE_SIDE = { '-30,0': 1, '30,0': 3, '0,30': 0 };   // three more stores, each with its door toward the nearest street
+    try { this.buildSewer(); } catch (e) { console.warn('sewer failed to build', e); this.manholes = []; this.survivor = null; }   // (the street above is complete without it)
+    const g = [-30, 0, 30];   // the only store is the one at the spawn (station()); every building on the map is an ordinary building
     for (const x of g) for (const z of g) {
       if (x === 0 && z === -30) continue;
       if (x === 0 && z === 0) { this.plaza(0, 0); continue; }
       this.box('sidewalk', x, 0.05, z, 25, 0.1, 25, { uv: 3 });
-      const jx = r.range(-1.5, 1.5), jz = r.range(-1.5, 1.5), side = STORE_SIDE[x + ',' + z];
-      this.building(x + jx, z + jz, side === undefined ? -1 : side);
+      const jx = r.range(-1.5, 1.5), jz = r.range(-1.5, 1.5);
+      this.building(x + jx, z + jz);
     }
     this.streetLamps(); this.cars(); this.barrelsAndClutter();
+    this.decorate();   // graffiti, blood, claw marks, stains, puddles (worlddecor.js)
     this.flush(); this.makeGlow(); this.buildNav(); this.makeSpawns();
   }
 
   ground() {
     const g = new THREE.PlaneGeometry(HALF * 2 + 30, HALF * 2 + 30); g.rotateX(-Math.PI / 2);
-    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (HALF * 2 + 30) / 3, uv.getY(i) * (HALF * 2 + 30) / 3);
-    const m = new THREE.Mesh(g, this.mats.asphalt); m.receiveShadow = true; this.group.add(m);
+    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (HALF * 2 + 30) / 4, uv.getY(i) * (HALF * 2 + 30) / 4);   // one tile of the ground texture per 4 m
+    const m = new THREE.Mesh(g, this.mats.ground); m.receiveShadow = true; this.group.add(m);
     this.addCollider({ x0: -HALF - 15, x1: HALF + 15, y0: -1, y1: 0, z0: -HALF - 15, z1: HALF + 15, surf: 'concrete' });
   }
   perimeter() {
     const h = 5, th = 1, L = HALF * 2 + 4;
     this.box('concrete', 0, h / 2, -HALF - th / 2, L, h, th, { uv: 3 }); this.box('concrete', 0, h / 2, HALF + th / 2, L, h, th, { uv: 3 });
     this.box('concrete', -HALF - th / 2, h / 2, 0, th, h, L, { uv: 3 }); this.box('concrete', HALF + th / 2, h / 2, 0, th, h, L, { uv: 3 });
-    for (const [x, z] of [[-30, -47], [30, -47], [-47, 0], [47, 0], [0, 47], [-30, 47], [30, 47]]) this.lamp(x, 5.2, z, { color: 0xcfe0ff, power: 1.4, range: 26, flicker: this.rng.chance(0.4) ? 'dying' : 'none', ground: true });
+    // (the lights that used to hang on the perimeter wall had no lamp post to belong to: removed. The street is lit by the lamp posts only.)
   }
 
   station() {
@@ -260,10 +301,10 @@ export class World {
     this.box('concrete', 0, 1.6, -36, 14, 3.2, 0.5); this.box('roof', 0, 3.35, -36.8, 14.6, 0.2, 2.2);
     this.box('concrete', -7, 1.6, -37.2, 0.4, 3.2, 2.4); this.box('concrete', 7, 1.6, -37.2, 0.4, 3.2, 2.4);
     // the start-area store: every item on one long board facing the spawn, with the big STORE sign on the roof
-    this.storeBoard({ x: 0, z: -36.28 }, { x: 0, z: -1 }, { x: 1, z: 0 }, STORE_WEAPONS, 2.6, 1.85);
+    this.storeBoard({ x: 0, z: -36.28 }, { x: 0, z: -1 }, { x: 1, z: 0 }, [...STORE_WEAPONS, ...STORE_EXTRAS], 2.6, 1.85);
     this.billboard(0, 5.55, -36.7, { x: 0, z: -1 }, 9, 2.25);
     this.stores.push({ x: 0, z: -34, name: 'STORE' });
-    this.lamp(0, 3.0, -37, { color: 0xb8ffc0, power: 1.4, range: 14, glow: 1.5 }); this.lamp(0, 3.0, -33.5, { power: 1, range: 12, flicker: 'subtle' });
+    this.lamp(0, 3.0, -37, { color: 0xb8ffc0, power: 1.4, range: 14, glow: 0 }); this.lamp(0, 3.0, -33.5, { power: 1, range: 12, flicker: 'subtle', glow: 0 });
     this.crate(-9, -34, 1.1); this.crate(-9.1, -32.8, 0.8); this.crate(9.5, -33, 1.0);
     this.barrier(-6, -26, 0); this.barrier(6, -26, 0); this.barrier(0, -24, Math.PI / 2);
   }
@@ -277,13 +318,13 @@ export class World {
       const item = items[i], off = mid(i), px = c.x + t.x * off, pz = c.z + t.z * off, rar = RARITY[ITEM_RARITY[item]];
       this.box('metal', px + n.x * 0.3, 1.73, pz + n.z * 0.3, pitch * 0.9, 0.05, 0.62, { collide: false, ry: yaw });
       const model = this.weaponModel(item); model.scale.setScalar(scale); model.position.set(px + n.x * 0.42, 1.76 + 0.16 * scale, pz + n.z * 0.42); model.rotation.y = yaw; this.decor(model); this.spinners.push({ m: model, base: yaw, sway: true });
-      const tex = ctex(plaqueCanvas(GUN_LABEL[item], SHOP[item], rar.css, 'locked', 'OPENS LEVEL ' + STORE_OPEN)), pw = Math.min(pitch * 0.92, 1.5);
+      const tex = ctex(plaqueCanvas(GUN_LABEL[item], SHOP[item], rar.css, 'locked', 'OPENS WAVE ' + STORE_OPEN)), pw = Math.min(pitch * 0.92, 1.5);
       const pm = new THREE.Mesh(new THREE.PlaneGeometry(pw, pw * 0.625), new THREE.MeshBasicMaterial({ map: tex })); pm.position.set(px + n.x * 0.1, 1.2, pz + n.z * 0.1); pm.rotation.y = yaw; this.decor(pm);
       const glow = this.lamp(px + n.x * 0.5, 2.4, pz + n.z * 0.5, { color: rar.color, power: 0.06, range: 3, glow: 1.6 * rar.glow });
-      const slot = { kind: 'shop', item, price: SHOP[item], ammoPrice: AMMO_PRICE[item], ammoAmount: AMMO_AMOUNT[item], x: px, y: 1.8, z: pz, ix: px + n.x * 0.4, iy: 1.7, iz: pz + n.z * 0.4, tex, rarity: rar, bid: this.curB ? this.curB.id : -1, glow, dead: false, state: 'closed' };
+      const extra = STORE_EXTRAS.includes(item), slot = { kind: 'shop', item, extra, price: SHOP[item], ammoPrice: AMMO_PRICE[item], ammoAmount: AMMO_AMOUNT[item], x: px, y: 1.8, z: pz, ix: px + n.x * 0.4, iy: 1.7, iz: pz + n.z * 0.4, tex, rarity: rar, bid: this.curB ? this.curB.id : -1, glow, dead: false, state: 'closed' };
       this.signs.push(slot);
     }
-    this.lamp(c.x + n.x * 1.2, 3.0, c.z + n.z * 1.2, { color: 0xfff0d0, power: 1.1, range: 9, flicker: 'subtle', glow: 0.9 });
+    this.lamp(c.x + n.x * 1.2, 3.0, c.z + n.z * 1.2, { color: 0xfff0d0, power: 1.1, range: 9, flicker: 'subtle', glow: 0 });
   }
   /** the big lit STORE sign on the roof (two planes back to back so the text reads from both sides) */
   billboard(x, y, z, n, w, h) {
@@ -293,25 +334,69 @@ export class World {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, h + 0.3, 0.16), dark); grp.add(frame);
     for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), dark); post.position.set(sx * w * 0.38, -h / 2 - 1.0, 0); grp.add(post); }
     grp.rotation.y = yaw; grp.traverse((o) => { if (o.isMesh) o.castShadow = false; }); this.decor(grp);
-    const bl = this.lamp(x + n.x * 2, y, z + n.z * 2, { color: 0xffc27a, power: 1.3, range: 20, flicker: 'subtle', glow: 2.6 }); this.billboards.push({ tex, lamp: bl, bid: this.curB ? this.curB.id : -1, key: '' });
+    const bl = this.lamp(x + n.x * 2, y, z + n.z * 2, { color: 0xffc27a, power: 1.3, range: 20, flicker: 'subtle', glow: 0 }); this.billboards.push({ tex, lamp: bl, bid: this.curB ? this.curB.id : -1, key: '' });
     return grp;
   }
-  /** Stores open at level 15. Every plaque shows what you can do with that weapon right now: buy it, refill its ammo, or nothing (ammo full / store closed). */
+  /** The store opens at wave 15. Every plaque shows what you can do with that weapon right now: buy it, refill its ammo, or nothing (ammo full / store closed). */
   refreshStores(level, owned) {
     const open = level >= STORE_OPEN, P = this.game && this.game.player; if (open !== this.storeOpen) { this.storeOpen = open; if (this.game) this.game.hud.mmDirty = true; }
-    for (const b of this.billboards) { const key = open ? 'STORE' : 'OPENS LV ' + STORE_OPEN; if (b.key !== key) { b.key = key; b.tex.image = billboardCanvas(key); b.tex.needsUpdate = true; } b.lamp.on = open && !(b.bid >= 0 && !this.buildings[b.bid].alive); }
+    for (const b of this.billboards) { const key = open ? 'STORE' : 'OPENS WAVE ' + STORE_OPEN; if (b.key !== key) { b.key = key; b.tex.image = billboardCanvas(key); b.tex.needsUpdate = true; } b.lamp.on = open && !(b.bid >= 0 && !this.buildings[b.bid].alive); }
     for (const s of this.signs) {
       if (s.kind !== 'shop') continue; let state = 'closed';
-      if (open) state = !owned[s.item] ? 'buy' : P && ammoRoom(s.item, P.ammo[s.item]) <= 0 ? 'full' : 'refill';
+      if (open && s.extra) state = P && P.cannotBuyExtra(s.item) ? 'full' : 'buy';
+      else if (open) state = !owned[s.item] ? 'buy' : P && ammoRoom(s.item, P.ammo[s.item]) <= 0 ? 'full' : 'refill';
       if (s.state === state && s.drawn) continue; s.state = state; s.drawn = true;
       const name = GUN_LABEL[s.item], css = s.rarity.css, fmt = (n) => n.toLocaleString('en-US');
-      s.tex.image = state === 'closed' ? plaqueCanvas(name, fmt(s.price), css, 'locked', 'OPENS LEVEL ' + STORE_OPEN) : state === 'buy' ? plaqueCanvas(name, fmt(s.price), css, 'buy', '[E]  BUY WEAPON') : state === 'refill' ? plaqueCanvas(name, fmt(s.ammoPrice), css, 'buy', '[E]  REFILL AMMO') : plaqueCanvas(name, '', css, 'full');
+      if (s.extra) { s.tex.image = state === 'closed' ? plaqueCanvas(name, fmt(s.price), css, 'locked', 'OPENS WAVE ' + STORE_OPEN) : state === 'full' ? plaqueCanvas(name, '', css, 'full') : plaqueCanvas(name, fmt(s.price), css, 'buy', s.item === 'armor' ? '[E]  BUY VEST' : '[E]  REFILL HEALTH'); s.tex.needsUpdate = true; continue; }
+      s.tex.image = state === 'closed' ? plaqueCanvas(name, fmt(s.price), css, 'locked', 'OPENS WAVE ' + STORE_OPEN) : state === 'buy' ? plaqueCanvas(name, fmt(s.price), css, 'buy', '[E]  BUY WEAPON') : state === 'refill' ? plaqueCanvas(name, fmt(s.ammoPrice), css, 'buy', '[E]  REFILL AMMO') : plaqueCanvas(name, '', css, 'full');
       s.tex.needsUpdate = true;
     }
   }
 
-  crate(x, z, s, y = 0) { this.box('crate', x, y + s / 2, z, s, s, s, { uv: 1 }); }
-  barrier(x, z, ry) { this.box('concrete', x, 0.4, z, 2.6, 0.8, 0.55, { uv: 1.5, ry }); }
+  /** is this point inside something solid (a wall, a crate ...)? */
+  solidAt(x, y, z) { let hit = false; this.query(x - 0.03, z - 0.03, x + 0.03, z + 0.03, (c) => { if (!hit && !c.dead && y > c.y0 - 0.01 && y < c.y1 + 0.01 && x > c.x0 - 0.01 && x < c.x1 + 0.01 && z > c.z0 - 0.01 && z < c.z1 + 0.01) hit = true; }); return hit; }
+  /** A picture painted on a wall (blood, graffiti ...) must lie on solid wall over its WHOLE area: it must not hang over the end of a wall, a window, a doorway or a corner, or float in mid-air.
+      p = centre of the picture on the wall surface, n = the wall's outward normal. Returns the scale (1, 0.75, 0.55) at which it fits, or 0 if it does not fit at all. */
+  fitOnWall(p, n, w, h, roll = 0) {
+    const nx = n.x || 0, nz = n.z || 0, rx = nz, rz = -nx, cr = Math.cos(roll), sr = Math.sin(roll);
+    for (const k of [1, 0.75, 0.55]) {
+      let ok = true;
+      for (const [u0, v0] of [[0, 0], [1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const u = u0 * w * 0.5 * 0.9 * k, v = v0 * h * 0.5 * 0.9 * k, uu = u * cr - v * sr, vv = u * sr + v * cr;
+        if (!this.solidAt(p.x + rx * uu - nx * 0.07, p.y + vv, p.z + rz * uu - nz * 0.07)) { ok = false; break; }
+      }
+      if (ok) return k;
+    }
+    return 0;
+  }
+  /** is there room for a prop with this footprint (half sizes hx, hz) here? Nothing solid within `margin` of it and no other prop already registered there. Used so that nothing overlaps. */
+  propFree(x, z, hx, hz = hx, margin = 0.45, y = 0.12, ytop = 2.2) {
+    if (Math.abs(x) > 45.2 || Math.abs(z) > 45.2 || this.fixtureNear(x, z, hx + margin, hz + margin)) return false; let free = true;
+    this.query(x - hx - margin, z - hz - margin, x + hx + margin, z + hz + margin, (k) => {
+      if (!free || k.y1 < y + 0.03 || k.y0 > y + ytop) return;
+      if (k.x1 > x - hx - margin && k.x0 < x + hx + margin && k.z1 > z - hz - margin && k.z0 < z + hz + margin) free = false;
+    });
+    return free;
+  }
+  /** barrels explode in a 7 m radius: two barrels are never closer than 9 m to each other, so one bullet can never set off a whole chain */
+  barrelOk(x, z) { for (const b of this.barrels) if (Math.hypot(b.x - x, b.z - z) < 9) return false; return true; }
+  crate(x, z, s, y = 0, climb = y < 0.5) { this.box('crate', x, y + s / 2, z, s, s, s, { climb }); }
+  /** A New Jersey concrete road barrier: wide base with a small toe, sloped faces, narrow top, two lifting-pin holes on each side. 3 m long, 0.81 m high. */
+  barrier(x, z, ry = 0) {
+    const L = 3.0, H = 0.81, D = 0.56;
+    const half = [[0.31, 0], [0.31, 0.09], [0.19, 0.33], [0.105, 0.8], [0.09, H]];   // right-hand half of the cross-section, bottom to top
+    const pts = half.map(([px, py]) => new THREE.Vector2(px, py)).concat(half.slice().reverse().map(([px, py]) => new THREE.Vector2(-px, py)));
+    const place = (geo) => { geo.rotateY(Math.PI / 2 + ry); geo.translate(x, 0, z); return geo; };
+    const body = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: L, bevelEnabled: false, steps: 1 }); body.translate(0, 0, -L / 2); this.batch('jersey').push(place(body));
+    for (const zz of [-0.62, 0.62]) for (const side of [0, 1]) {                    // lifting-pin holes on the upper slope, both sides
+      const hole = new THREE.CylinderGeometry(0.034, 0.034, 0.022, 10); hole.rotateZ(-Math.PI / 2); hole.rotateZ(0.18); hole.translate(0.146, 0.6, zz);
+      if (side) hole.rotateY(Math.PI); this.batch('dark').push(place(hole));
+    }
+    const ex = Math.abs(Math.cos(ry)) * L / 2 + Math.abs(Math.sin(ry)) * D / 2, ez = Math.abs(Math.sin(ry)) * L / 2 + Math.abs(Math.cos(ry)) * D / 2;
+    const c = this.addCollider({ x0: x - ex, x1: x + ex, y0: 0, y1: H, z0: z - ez, z1: z + ez, surf: 'concrete' });
+    c.climb = true; this.climbables.push({ state: 'rest', cols: [c], prop: true });   // same shape as a car: Zombie.tryClimb() treats both alike
+    return c;
+  }
   barrel(x, z, explosive, y = 0) {
     // every barrel is explosive now: one bullet and it goes up. (the red / grey colour is only a label)
     explosive = true; const mat = (this.rng.chance(0.55) ? this.mats.barrelRed : this.mats.barrelGray);
@@ -342,7 +427,7 @@ export class World {
     const B = { id: this.buildings.length, x0, x1, z0, z1, cx, cz, floors, colliders: [], meshes: [], lamps: [], barrels: [], store, alive: true, pivot: new THREE.Group() };
     B.pivot.position.set(cx, 0, cz); this.group.add(B.pivot); this.buildings.push(B); this.curB = B;
     this.box('concrete', cx, 0.06, cz, w, 0.12, d, { uv: 2 });
-    const sides = [{ ox: x0, oz: z0, dx: 1, dz: 0, len: w }, { ox: x1, oz: z0, dx: 0, dz: 1, len: d }, { ox: x1, oz: z1, dx: -1, dz: 0, len: w }, { ox: x0, oz: z1, dx: 0, dz: -1, len: d }];
+    const sides = [{ ox: x0, oz: z0, dx: 1, dz: 0, len: w }, { ox: x1, oz: z0, dx: 0, dz: 1, len: d }, { ox: x1, oz: z1, dx: -1, dz: 0, len: w }, { ox: x0, oz: z1, dx: 0, dz: -1, len: d }]; B.sides = sides;
     const doorSide0 = floors === 2 ? r.int(1, 4) : r.int(0, 4), doorSide = store ? storeSide : doorSide0; let doorPos = null;   // 2-storey buildings keep their stairs on the south wall
     for (let f = 0; f < floors; f++) for (let s = 0; s < 4; s++) {
       const sd = sides[s], holes = []; let last = 0.8;
@@ -352,10 +437,13 @@ export class World {
         const wc = r.range(last + 1.2, sd.len - 1.2); if (wc > sd.len - 1.2) break;
         if (holes.some((h) => wc + 1 > h.a - 1 && wc - 1 < h.b + 1)) continue;
         holes.push({ a: wc - 0.75, b: wc + 0.75, y0: 1.0, y1: 2.25 });
-        if (r.chance(0.55)) { const px = sd.ox + sd.dx * wc, pz = sd.oz + sd.dz * wc, y = f * FH + 1.6; const alongX = sd.dx !== 0; this.box('wood', px, y + 0.25, pz, alongX ? 1.7 : 0.05, 0.18, alongX ? 0.05 : 1.7, { collide: false, uv: 1 }); this.box('wood', px, y - 0.15, pz, alongX ? 1.7 : 0.05, 0.18, alongX ? 0.05 : 1.7, { collide: false, uv: 1 }); }
+        { const boarded = r.chance(0.55), nOut = WALL_NRM[s], wx = sd.ox + sd.dx * wc, wz = sd.oz + sd.dz * wc, wy = f * FH + 1.625;   // (the same one layout random number as before)
+          this.windowFrame(wx, wy, wz, nOut, 1.5, 1.25, boarded); if (boarded) this.barricade(wx, wy, wz, nOut, 1.5, 1.25); }
         last = wc + 1.8;
       }
+      if (f === 0 && !store) this.addSlots(B, sd, s, holes);
       this.wall(sd.ox, sd.oz, sd.dx, sd.dz, sd.len, f * FH, FH, th, holes, wallMat, 'concrete');
+      if (f === 0 && s === doorSide && doorPos && !store) this.doorDetail(doorPos.x, doorPos.z, WALL_NRM[s]);
     }
     // upper floor, stairs
     let stair = null;
@@ -364,10 +452,11 @@ export class World {
       const slab = (xa, xb, za, zb) => { if (xb - xa < 0.05 || zb - za < 0.05) return; this.box('concrete', (xa + xb) / 2, FH - 0.15, (za + zb) / 2, xb - xa, 0.3, zb - za); this.slabRects.push([xa, xb, za, zb]); };
       slab(x0, hx0, z0, z1); slab(hx1, x1, z0, z1); slab(hx0, hx1, z0, hz0); slab(hx0, hx1, hz1, z1);
       for (let i = 0; i < steps; i++) { const h = rise * (i + 1); this.box('concrete', sx + run * (i + 0.5), 0.12 + h / 2, sz, run, h, 1.2, { uv: 1 }); }
+      this.stairDetail(sx, sz, steps, run, rise);
       stair = { bx: sx - 1.3, bz: sz, tx: sx + steps * run + 0.8, tz: sz, x0: sx, x1: sx + steps * run, z: sz, bounds: { x0, x1, z0, z1 } }; this.stairs.push(stair);
-      this.lamp(sx + 5, FH - 0.0 + 2.9, sz + 0.3, { color: 0xffd9a0, power: 0.9, range: 12, flicker: r.chance(0.5) ? 'unstable' : 'none' });
     }
     this.box('roof', cx, floors * FH + 0.15, cz, w + 0.6, 0.3, d + 0.6, { uv: 3 });
+    this.roofDetail(cx, cz, w, d, floors); this.facadeDetail(sides, floors, cx, cz, doorPos, doorSide);
     { const holes = []; const dc = r.range(2, w - 2); holes.push({ a: dc - 0.65, b: dc + 0.65, y0: 0, y1: 2.3 }); let pz = cz + r.range(-0.5, 1);
       if (doorPos && Math.abs(pz - doorPos.z) < 2.2 && (doorSide === 1 || doorSide === 3)) pz = clamp(doorPos.z + (doorPos.z > cz ? -2.6 : 2.6), z0 + 3.6, z1 - 2);   // never wall off a side door
       this.partitionZ = pz; this.wall(x0, pz, 1, 0, w, 0, FH, 0.2, holes, 'plaster', 'wood'); }
@@ -384,15 +473,17 @@ export class World {
       if (stair && px < stair.x1 + 2.2 && px > x0 && pz > stair.z - 1.6 && pz < stair.z + 1.6) continue;
       if (Math.abs(pz - this.partitionZ) < 1.2) continue;
       if (doorPos && Math.hypot(px - doorPos.x, pz - doorPos.z) < 2.7) continue;   // keep the doorway clear
-      switch (r.int(0, 5)) {
+      const kind = r.int(0, 5), hs = kind === 1 ? 0.95 : kind === 2 ? 0.75 : kind === 3 ? 0.9 : kind === 0 ? 0.65 : 0.34;
+      if (!this.propFree(px, pz, hs, hs, 0.35, y, 1.8)) continue;   // never inside a wall, a stair, a lamp, or on top of another prop
+      switch (kind) {
         case 0: this.crate(px, pz, r.range(0.7, 1.2), y); break;
-        case 1: this.box('wood', px, y + 0.4, pz, 1.6, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2 }); break;
+        case 1: this.box('wood', px, y + 0.4, pz, 1.6, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2, climb: y < 0.5 }); break;
         case 2: this.box('metal', px, y + 1, pz, 1.3, 2, 0.4, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2 }); break;
-        case 3: this.box('crate', px, y + 0.4, pz, 2, 0.8, 0.9, { uv: 1, ry: r.chance(0.5) ? 0 : Math.PI / 2 }); break;
-        default: this.barrel(px, pz, r.chance(0.3), y);
+        case 3: { const alongZ = r.chance(0.5); for (const k of [-0.4, 0.4]) this.crate(px + (alongZ ? 0 : k), pz + (alongZ ? k : 0), 0.8, y); break; }   // two crates side by side
+        default: if (this.barrelOk(px, pz)) this.barrel(px, pz, true, y); else this.crate(px, pz, 0.8, y);
       }
     }
-    this.interiors.push({ x: cx, z: cz, floors, w, d, door: doorPos, doorSide, b: B });
+    B.stair = stair; this.interiors.push({ x: cx, z: cz, floors, w, d, door: doorPos, doorSide, b: B });
     if (store) {
       const NRM = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }], TAN = [{ x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }, { x: 0, z: -1 }], n = NRM[doorSide], t = TAN[doorSide], L = doorSide % 2 ? d : w;
       const lead = { x: doorPos.x + n.x * 0.22, z: doorPos.z + n.z * 0.22 }, pitch = clamp((L / 2 - 1.45) / 2, 0.95, 1.5), offL = 0.85 + 0.15 + (pitch + 0.3) / 2, offR = 0.85 + 0.15 + (2 * pitch + 0.3) / 2;
@@ -405,11 +496,29 @@ export class World {
 
   plaza(cx, cz) {
     const r = this.rng; this.box('sidewalk', cx, 0.05, cz, 25, 0.1, 25, { uv: 3 });
-    this.box('rust', cx, 1.4, cz, 2.6, 2.4, 10.5, { uv: 2 }); this.box('metal', cx, 2.7, cz, 2.5, 0.1, 10.3, { collide: false });
-    for (const zz of [-3.6, 3.6]) for (const xx of [-1.3, 1.3]) this.cyl('rubber', cx + xx, 0.5, cz + zz, 0.5, 0.4, { collide: false });
-    for (let i = 0; i < 5; i++) { const a = i * 1.2566 + 0.3; this.barrel(cx + Math.cos(a) * 7.5, cz + Math.sin(a) * 7.5, i % 2 === 0); }
-    for (let i = 0; i < 4; i++) this.crate(cx + r.range(-9, 9), cz + r.range(-9, 9), r.range(0.8, 1.3));
-    this.lamp(cx, 6.5, cz, { power: 2, range: 20, flicker: 'dying', color: 0xffcf9a, ground: true });
+    this.cargoContainer(cx, cz);
+    for (let i = 0; i < 3; i++) { const a = i * 2.0944 + 0.6; this.barrel(cx + Math.cos(a) * 9.8, cz + Math.sin(a) * 9.8, true); }   // (3 barrels 17 m apart)
+    for (let i = 0; i < 4; i++) { const px = cx + r.range(-9, 9), pz = cz + r.range(-9, 9), s = r.range(0.8, 1.3); if (px > cx + 0.5 && px < cx + 5 && Math.abs(pz - cz) < 2) continue; if (Math.hypot(px - cx, pz - cz) < 7.2 || !this.propFree(px, pz, s / 2, s / 2, 0.5)) continue; this.crate(px, pz, s); }
+  }
+
+  // open-ended shipping container: walk straight through it (W 3.4, H 2.7, L 10.5)
+  cargoContainer(cx, cz) {
+    const no = { collide: false };
+    for (const s of [-1, 1]) {
+      this.box('rust', cx + s * 1.64, 1.4, cz, 0.12, 2.6, 10.5, { uv: 2 });
+      for (let z = -4.9; z <= 4.91; z += 0.44) for (const x of [1.73, 1.55]) this.box('rust', cx + s * x, 1.4, cz + z, 0.07, 2.4, 0.2, no);   // corrugation, outside and in
+      for (const y of [0.18, 2.66]) this.box('metal', cx + s * 1.67, y, cz, 0.16, 0.16, 10.6, no);   // bottom and top rails
+      for (const e of [-1, 1]) {
+        this.box('metal', cx + s * 1.66, 1.4, cz + e * 5.25, 0.2, 2.7, 0.2);   // corner post
+        this.box('rust', cx + s * 1.82, 1.38, cz + e * 4.4, 0.08, 2.5, 1.55);   // door, swung right back against the side
+        for (const dz of [-0.4, 0.05, 0.45]) this.box('metal', cx + s * 1.89, 1.38, cz + e * 4.4 + dz, 0.05, 2.55, 0.05, no);   // lock rods
+        for (const y of [0.35, 1.38, 2.4]) this.box('metal', cx + s * 1.77, y, cz + e * 5.19, 0.14, 0.18, 0.08, no);   // hinges
+      }
+    }
+    this.box('rust', cx, 2.74, cz, 3.4, 0.1, 10.5, { uv: 2, collide: false });
+    for (let z = -4.8; z <= 4.81; z += 0.6) this.box('rust', cx, 2.82, cz + z, 3.2, 0.06, 0.25, no);
+    for (const e of [-1, 1]) this.box('metal', cx, 2.66, cz + e * 5.25, 3.5, 0.2, 0.2, no);
+    this.crate(cx - 1.15, cz - 2.6, 0.8); this.crate(cx - 1.2, cz - 1.75, 0.65); this.crate(cx + 1.15, cz + 2.2, 0.8);
   }
 
   streetLamps() {
@@ -420,7 +529,8 @@ export class World {
     for (const [x, z, dir] of pts) {
       this.cyl('metal', x, 3.5, z, 0.09, 7); this.cyl('metal', x, 0.25, z, 0.17, 0.5, { collide: false });
       this.box('metal', x + dir * 0.7, 6.9, z, 1.5, 0.1, 0.1, { collide: false }); this.box('bulb', x + dir * 1.35, 6.8, z, 0.6, 0.12, 0.3, { collide: false });
-      const k = this.rng.next(); this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
+      const k = this.rng.next(); const l = this.lamp(x + dir * 1.35, 6.6, z, { power: 1.6, range: 22, color: 0xffd29a, flicker: k < 0.4 ? this.rng.pick(['unstable', 'dying']) : 'none', on: k > 0.88 ? false : true, ground: true, glow: 1.6 });
+      if (l.on) { l.beam = lightShaft(l.x, l.y, l.z, l.color); this.scene.add(l.beam); }
     }
   }
   // Cars are real objects now: each one is a small group of meshes plus two collider boxes, so a boss can shove, flip, lift and throw them.
@@ -455,11 +565,16 @@ export class World {
   /** push the car's transform to its meshes, colliders and lamps */
   syncCar(car) {
     const g = car.group, c = Math.cos(car.ry), s = Math.sin(car.ry), flip = Math.abs(car.roll) > 1.5 || Math.abs(car.pitch) > 1.5;
-    g.position.set(car.x, car.y, car.z); g.rotation.set(car.pitch, car.ry, car.roll); g.updateMatrixWorld(true);
-    const active = car.state === 'rest' || car.state === 'slide';
+    g.position.set(car.x, car.y, car.z); if (car.qa) g.quaternion.set(car.qa[0], car.qa[1], car.qa[2], car.qa[3]); else g.rotation.set(car.pitch, car.ry, car.roll); g.updateMatrixWorld(true);
+    const active = car.state === 'rest' || car.state === 'slide' || car.state === 'wreck';
     for (const col of car.cols) {
-      col.dead = !active; if (!active) continue; const d = col.dim, ex = Math.abs(c) * d.w / 2 + Math.abs(s) * d.d / 2, ez = Math.abs(s) * d.w / 2 + Math.abs(c) * d.d / 2;
-      const px = car.x + d.lx * c + d.lz * s, pz = car.z - d.lx * s + d.lz * c, ly = car.flipped ? 1.6 - d.ly : d.ly; // a flipped car sits on its roof
+      col.dead = !active; if (!active) continue;
+      if (car.state === 'wreck') {   // lying at any angle: the box that holds each part of the car, turned with the car
+        const d = col.dim; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9; const v = this._wv || (this._wv = new THREE.Vector3());
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) { v.set(d.lx + sx * d.w / 2, d.ly + sy * d.h / 2, d.lz + sz * d.d / 2).applyMatrix4(g.matrixWorld); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z); }
+        col.x0 = x0; col.x1 = x1; col.y0 = y0; col.y1 = y1; col.z0 = z0; col.z1 = z1; this.moveCollider(col); continue;
+      } const d = col.dim, ex = Math.abs(c) * d.w / 2 + Math.abs(s) * d.d / 2, ez = Math.abs(s) * d.w / 2 + Math.abs(c) * d.d / 2;
+      const px = car.x + d.lx * c + d.lz * s, pz = car.z - d.lx * s + d.lz * c, ly = (car.flipped ? 1.6 - d.ly : d.ly) + (car.gy || 0); // a flipped car sits on its roof; gy = height of whatever it is parked on
       col.x0 = px - ex; col.x1 = px + ex; col.z0 = pz - ez; col.z1 = pz + ez; col.y0 = ly - d.h / 2; col.y1 = ly + d.h / 2; this.moveCollider(col);
     }
     const v = this._cv || (this._cv = new THREE.Vector3());
@@ -470,6 +585,7 @@ export class World {
   bumpCar(car, dx, dz, power = 1, flipChance = 0.55) {
     if ((car.state !== 'rest' && car.state !== 'slide') || car.cd > 0) return; car.cd = 0.8; this.setCarLights(car, false);
     const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; const G = this.game, c = Math.cos(car.ry), s = Math.sin(car.ry);
+    if (car.gy > 0.3) { this.releaseCar(car, dx * 4, 2, dz * 4); return; }
     if (Math.random() < flipChance) {
       const along = dx * s + dz * c; car.state = 'flip'; car.t = 0; car.x0 = car.x; car.z0 = car.z; car.fx = dx; car.fz = dz; car.dist = 3 + power * 1.5; car.end = Math.abs(along) > 0.7;
       car.sign = car.end ? Math.sign(along) || 1 : -(Math.sign(dx * c - dz * s) || 1); car.from = car.flipped ? Math.PI : 0; this.syncCar(car);
@@ -488,8 +604,9 @@ export class World {
     for (let rad = 1.5; rad <= 12; rad += 1.5) for (let a = 0; a < 8; a++) { const x = car.x + Math.cos(a * Math.PI / 4) * rad, z = car.z + Math.sin(a * Math.PI / 4) * rad; if (this.carSpotFree(x, z, car.ry, car, 0.1)) { car.x = x; car.z = z; return; } }
   }
   landCar(car, flip) {
-    this.freeSpotFor(car); car.state = 'rest'; car.vx = car.vz = car.vy = 0; car.pitch = car.roll = 0; if (flip) car.flipped = !car.flipped; car.roll = car.flipped ? Math.PI : 0; car.y = car.flipped ? 1.6 : 0; car.cd = 0.5; this.syncCar(car); this.navDirty = true;
-    const G = this.game; if (G) { G.gore.dust.burst(car.x, 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, 0.3, car.z, new THREE.Vector3(0, 1, 0), 14, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); }
+    car.qa = null; car.body = null; if (!(car.gy > 0.3)) { car.gy = 0; this.freeSpotFor(car); }   // a car that came to rest ON something (a roof, another car) stays there
+    car.state = 'rest'; car.vx = car.vz = car.vy = 0; car.pitch = car.roll = 0; if (flip) car.flipped = !car.flipped; car.roll = car.flipped ? Math.PI : 0; car.y = (car.flipped ? 1.6 : 0) + (car.gy || 0); car.cd = 0.5; car.holder = null; this.syncCar(car); this.navDirty = true;
+    const G = this.game; if (G) { G.gore.dust.burst(car.x, car.y + 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, car.y + 0.3, car.z, new THREE.Vector3(0, 1, 0), 14, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); }
   }
   updateCars(dt) {
     const G = this.game; let moving = false;
@@ -505,27 +622,80 @@ export class World {
         if (car.end) { car.pitch = car.sign * ang * (car.from ? -1 : 1); car.roll = car.from ? Math.PI : 0; } else { car.pitch = 0; car.roll = car.from ? Math.PI - car.sign * ang : car.sign * ang; }
         this.syncCar(car); if (t >= 1) { car.x = car.x0 + car.fx * car.dist; car.z = car.z0 + car.fz * car.dist; if (car.end) car.ry += Math.PI; this.landCar(car, true); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: 0.5, z: car.z } }); G.shake(0.3, 0.05); } }
       } else if (car.state === 'thrown') {
-        moving = true; car.age += dt; car.vy -= 20 * dt; car.x += car.vx * dt; car.z += car.vz * dt; car.y += car.vy * dt; car.ry += car.spin * dt; car.roll += car.tumble * dt; this.syncCar(car);
-        const P = G && G.player; if (P && !car.hit && Math.hypot(P.x - car.x, P.z - car.z) < 2.9 && Math.abs(car.y + 0.8 - (P.y + 0.9)) < 2.3) { car.hit = true; G.hurtPlayer(60, car.x, car.z); G.shake(0.6, 0.18); }
-        if (G && car.age > 0.15) for (const z of G.zombies.list) if (z.alive && z.tier !== 'boss' && z.tier !== 'titan' && !car.zset.has(z) && Math.hypot(z.p.x - car.x, z.p.z - car.z) < 2.6 && Math.abs(z.p.y - car.y) < 3) { car.zset.add(z); z.applyHit({ damage: 520, point: { x: z.p.x, y: z.p.y + 1, z: z.p.z }, normal: { x: 0, y: 1, z: 0 }, dir: { x: car.vx * 0.1, y: 0.4, z: car.vz * 0.1 }, zone: 'torso', explosion: true, force: 7 }); }
-        if (car.age > 0.3 && !car.bounced && this.carBlocked(car, car.x, car.z, car.y)) { car.bounced = true; car.vx *= -0.15; car.vz *= -0.15; car.vy = Math.min(car.vy, 0); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: car.y, z: car.z } }); G.shake(0.4, 0.08); G.gore.rubble.burst(car.x, car.y, car.z, new THREE.Vector3(0, 1, 0), 10, 2, 7, 80, 0.04, 0.09, 0.8, 1.6); } }
-        if (car.y <= 0) { car.y = 0; const flip = Math.random() < 0.5; car.roll = 0; car.pitch = 0; car.flipped = false; this.landCar(car, flip); if (G) { G.audio.play('crash', { vol: 1, pos: { x: car.x, y: 0.5, z: car.z } }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(0.5, 0.2 * Math.max(0.2, 1 - d / 40)); } }
+        moving = true; car.age += dt; car.fxCd = Math.max(0, car.fxCd - dt); car.bounceCd = Math.max(0, car.bounceCd - dt);
+        const b = car.body, px = b.cm[0], pz = b.cm[2];
+        const hard = b.step(dt, this._carGround || (this._carGround = (x, z, y) => this.groundAt(x, z, 0.06, y)));   // a real rigid body: it lands on its corners, bounces, slides, rolls
+        const o = b.origin(); car.x = o[0]; car.y = o[1]; car.z = o[2]; car.qa = b.q; car.vx = b.v[0]; car.vy = b.v[1]; car.vz = b.v[2]; this.syncCar(car);
+        const sp = b.speed(), P = G && G.player;
+        if (P && !car.hit && sp > 5 && Math.hypot(P.x - car.x, P.z - car.z) < 2.9 && Math.abs(car.y + 0.8 - (P.y + 0.9)) < 2.3) { car.hit = true; G.hurtPlayer(60, car.x, car.z); G.shake(0.6, 0.18); }
+        if (G && !car.nokill && car.age > 0.15 && sp > 5) for (const z of G.zombies.list) if (z.alive && z.tier !== 'boss' && z.tier !== 'titan' && !car.zset.has(z) && Math.hypot(z.p.x - car.x, z.p.z - car.z) < 2.6 && Math.abs(z.p.y - car.y) < 3) { car.zset.add(z); z.applyHit({ damage: 520, point: { x: z.p.x, y: z.p.y + 1, z: z.p.z }, normal: { x: 0, y: 1, z: 0 }, dir: { x: car.vx * 0.1, y: 0.4, z: car.vz * 0.1 }, zone: 'torso', explosion: true, force: 7 }); }
+        // walls: it bounces off buildings and props instead of passing through them
+        if (car.bounceCd <= 0 && car.age > 0.12 && sp > 1 && this.carBlocked(car, car.x, car.z, car.y)) {
+          car.bounceCd = 0.25; b.cm[0] = px; b.cm[2] = pz; b.v[0] *= -0.35; b.v[2] *= -0.35; b.w[0] += (Math.random() - 0.5) * 3; b.w[2] += (Math.random() - 0.5) * 3;
+          if (G && car.fxCd <= 0) { car.fxCd = 0.2; G.audio.play('crash', { vol: 1, pos: { x: car.x, y: car.y, z: car.z } }); G.shake(0.4, 0.08); G.gore.rubble.burst(car.x, car.y + 1, car.z, new THREE.Vector3(0, 1, 0), 10, 2, 7, 80, 0.04, 0.09, 0.8, 1.6); }
+        } else if (G && hard > 3.5 && car.fxCd <= 0) {   // it hit the ground (or something lying on it) hard
+          car.fxCd = 0.22; G.audio.play('crash', { vol: Math.min(1, 0.4 + hard / 14), pos: { x: car.x, y: 0.5, z: car.z } }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(Math.min(0.55, hard / 30), 0.2 * Math.max(0.2, 1 - d / 40));
+          const U = new THREE.Vector3(0, 1, 0); G.gore.dust.burst(car.x, car.y + 0.2, car.z, U, 5, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); G.gore.sparks.burst(car.x, car.y + 0.3, car.z, U, 8, 2, 8, 80, 0.015, 0.03, 0.3, 0.7); G.gore.rubble.burst(car.x, car.y + 0.3, car.z, U, 4, 2, 6, 80, 0.04, 0.09, 0.6, 1.2);
+        }
+        if (b.rest > 0.3 || car.age > 14 || car.y < -8) this.wreckCar(car);
+      } else if (car.state === 'settle') {   // it has stopped moving: it tips over onto its wheels or its roof (the two ways a parked car can sit) instead of snapping into place
+        moving = true; const T = car.tw; T.t += dt / T.dur; const k = Math.min(1, T.t), e = k * k * (3 - 2 * k), q = qSlerp(T.q0, T.q1, e), com = comOffset(q);
+        car.x = T.cx - com[0]; car.y = T.gy - lowestRel(q) - com[1]; car.z = T.cz - com[2]; car.qa = q; this.syncCar(car);
+        if (k >= 1) { car.ry = T.yaw; car.flipped = false; car.gy = T.gy; this.landCar(car, T.inverted); if (G) { G.audio.play('crash', { vol: 0.6, pos: { x: car.x, y: 0.5, z: car.z }, rate: 1.1 }); const d = Math.hypot(G.player.x - car.x, G.player.z - car.z); G.shake(0.3, 0.12 * Math.max(0.2, 1 - d / 40)); } }
+      } else if (car.state === 'carried') {   // safety net: a car only stays in a boss's hands while that boss is really holding it (it died, was reset, or was interrupted: the car drops)
+        const h = car.holder; if (!h || !h.alive || h.state !== 'grab' || !h.grab || h.grab.car !== car) this.releaseCar(car);
+      } else if (car.state === 'rest' && car.gy > 0.3) {   // safety net: a car parked on a roof / another car must still have it under it (a ripped-off building, a car that was shoved away)
+        car.chk = (car.chk || 0) - dt; if (car.chk <= 0) { car.chk = 0.4; if (this.supportUnder(car) < car.gy - 0.35) this.releaseCar(car); }
       }
     }
     if (!moving && this.navDirty) { this.navDirty = false; this.rebuildNav0(); }
   }
   /** a boss grabs this car: it stops being a solid object until it lands again */
-  grabCar(car) { car.state = 'carried'; car.flipped = false; car.roll = car.pitch = 0; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
+  grabCar(car, holder) { car.qa = null; car.pitch = car.roll = 0; car.state = 'carried'; car.holder = holder || null; car.gy = 0; car.flipped = false; car.roll = car.pitch = 0; car.qa = null; this.setCarLights(car, false); this.syncCar(car); this.navDirty = true; }
+  /** the car leaves whatever was holding it or supporting it: from here on it is a falling rigid body */
+  launchCar(car, v, w, harmless) {
+    this.setCarLights(car, false); car.state = 'thrown'; car.holder = null; car.age = 0; car.hit = !!harmless; car.nokill = !!harmless; car.zset = new Set(); car.bounceCd = 0; car.fxCd = 0; car.chk = 0;
+    car.body = new CarBody(car.x, car.y, car.z, car.ry, car.pitch || 0, car.roll || 0, v, w); car.gy = 0; car.vx = v[0]; car.vy = v[1]; car.vz = v[2]; this.syncCar(car); this.navDirty = true;
+  }
   throwCar(car, tx, tz, ty, speed = 26) {
     const T = clamp(Math.hypot(tx - car.x, tz - car.z) / speed, 0.55, 1.9), g = 20;
-    car.state = 'thrown'; car.age = 0; car.hit = false; car.bounced = false; car.zset = new Set(); car.vx = (tx - car.x) / T; car.vz = (tz - car.z) / T; car.vy = (ty - car.y + 0.5 * g * T * T) / T; car.spin = (Math.random() - 0.5) * 3; car.tumble = (Math.random() - 0.5) * 5;
+    this.launchCar(car, [(tx - car.x) / T, (ty - car.y + 0.5 * g * T * T) / T, (tz - car.z) / T], [(Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 5], false);
+  }
+  /** let go of a car (boss died, building came down under it ...): it just drops */
+  releaseCar(car, vx = 0, vy = 0, vz = 0) { this.launchCar(car, [vx, vy, vz], [(Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6], true); }
+  /** the highest thing under the lowest corners of a car that is parked on something (not counting the car itself); returns the LOWEST of the four, i.e. the weakest support */
+  supportUnder(car) {
+    const c = Math.cos(car.ry), s = Math.sin(car.ry); let low = 1e9;
+    for (const [lx, lz] of [[0.8, 2], [-0.8, 2], [0.8, -2], [-0.8, -2]]) {
+      const x = car.x + lx * c + lz * s, z = car.z - lx * s + lz * c; let g = 0;
+      this.query(x - 0.1, z - 0.1, x + 0.1, z + 0.1, (k) => { if (k.car === car || x < k.x0 || x > k.x1 || z < k.z0 || z > k.z1) return; if (k.y1 <= car.gy + 0.45 && k.y1 > g) g = k.y1; });
+      low = Math.min(low, g);
+    }
+    return low;
+  }
+  /** the body has stopped: work out how it will end up (wheels or roof, which way it faces, what it sits on) and start the tip-over */
+  /** a thrown car stays exactly where it lands, however it lands (on its side, its roof, at an angle): it no longer tips back onto its wheels */
+  wreckCar(car) {
+    const b = car.body; if (car.y < -6) { b.cm[1] += 12; return; }   // fell out of the world: back up, it lands again
+    car.state = 'wreck'; car.qa = b.q.slice(); car.body = null; car.vx = car.vy = car.vz = 0; car.cd = 0.5; car.holder = null; car.gy = 0; car.flipped = false; this.syncCar(car); this.navDirty = true;
+    const G = this.game; if (G) { G.audio.play('crash', { vol: 0.6, pos: { x: car.x, y: 0.5, z: car.z }, rate: 1.1 }); G.gore.dust.burst(car.x, car.y + 0.2, car.z, new THREE.Vector3(0, 1, 0), 8, 1, 4, 70, 0.4, 0.9, 0.8, 1.6); }
+  }
+  settleCar(car) {
+    const b = car.body; if (car.y < -6) { b.cm[1] += 12; }   // fell out of the world: back up, it lands again
+    const rp = restPose(b), u = b.up()[1]; let inverted = rp.inverted; if (Math.abs(u) < 0.5) inverted = Math.random() < 0.35;   // on its side: usually it falls back on its wheels
+    const yaw = rp.yaw === null ? car.ry : rp.yaw, q1 = qFromEuler(0, yaw, inverted ? Math.PI : 0), cs = Math.cos(yaw), sn = Math.sin(yaw), low = b.lowest();
+    let top = 0, bot = 1e9;
+    for (const [lx, lz] of [[0.9, 2.15], [-0.9, 2.15], [0.9, -2.15], [-0.9, -2.15]]) { const gh = this.groundAt(b.cm[0] + lx * cs + lz * sn, b.cm[2] - lx * sn + lz * cs, 0.1, low + 0.1); top = Math.max(top, gh); bot = Math.min(bot, gh); }
+    const dotq = Math.abs(b.q[0] * q1[0] + b.q[1] * q1[1] + b.q[2] * q1[2] + b.q[3] * q1[3]), ang = 2 * Math.acos(Math.min(1, dotq));
+    car.tw = { t: 0, dur: clamp(ang / 4, 0.15, 0.6), q0: b.q.slice(), q1, cx: b.cm[0], cz: b.cm[2], gy: top - bot > 0.45 ? bot : top, inverted, yaw };   // hanging over an edge: it ends up at the lower level (and is moved to a free spot)
+    car.state = 'settle';
   }
 
   MAX_CARS = 5;
   /** is there room for a car here (nothing solid, no other car)? */
   carSpotFree(x, z, ry, self = null, margin = 0.5) {
     const c = Math.cos(ry), s = Math.sin(ry), ex = Math.abs(c) * 0.9 + Math.abs(s) * 2.2 + margin, ez = Math.abs(s) * 0.9 + Math.abs(c) * 2.2 + margin; let free = true;
-    if (Math.abs(x) > 44 || Math.abs(z) > 44) return false;
+    if (Math.abs(x) > 44 || Math.abs(z) > 44 || this.fixtureNear(x, z, ex, ez)) return false;
     this.query(x - ex, z - ez, x + ex, z + ez, (k) => { if (!free || (self && k.car === self) || k.y1 < 0.3 || k.y0 > 1.6) return; if (k.x1 > x - ex && k.x0 < x + ex && k.z1 > z - ez && k.z0 < z + ez) free = false; });
     return free;
   }
@@ -542,15 +712,17 @@ export class World {
     }
   }
   barrelsAndClutter() {
-    const r = this.rng;
-    for (let i = 0; i < 6 + Math.min(this.level, 10) * 2; i++) {
+    const r = this.rng, want = 5 + Math.min(this.level, 10);   // fewer barrels than before, and far apart (see barrelOk)
+    for (let i = 0, n = 0; i < 160 && n < want; i++) {
       let x = r.pick([-15, 15]) + r.range(-2.5, 2.5), z = r.range(-42, 42); if (r.chance(0.5)) { x = r.range(-42, 42); z = r.pick([-15, 15]) + r.range(-2.5, 2.5); }
-      if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 8) continue; this.barrel(x, z, r.chance(0.45));
+      if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 10 || !this.barrelOk(x, z) || !this.propFree(x, z, 0.3, 0.3, 0.8, 0.12, 1.2)) continue; this.barrel(x, z, true); n++;
     }
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0, n = 0; i < 120 && n < 14; i++) {
       const x = r.range(-44, 44), z = r.range(-44, 44); if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 8) continue;
       if (Math.abs(((x + 30) % 30 + 30) % 30 - 15) > 6 && Math.abs(((z + 30) % 30 + 30) % 30 - 15) > 6) continue;
-      if (r.chance(0.5)) this.barrier(x, z, r.chance(0.5) ? 0 : Math.PI / 2); else this.crate(x, z, r.range(0.7, 1.2));
+      if (r.chance(0.5)) { const ry = r.chance(0.5) ? 0 : Math.PI / 2; if (!this.propFree(x, z, ry ? 0.3 : 1.5, ry ? 1.5 : 0.3, 0.9, 0.12, 1.2)) continue; this.barrier(x, z, ry); }
+      else { const sz = r.range(0.7, 1.2); if (!this.propFree(x, z, sz / 2, sz / 2, 0.8, 0.12, 1.4)) continue; this.crate(x, z, sz); }
+      n++;
     }
   }
   makeDropLamps() { for (let i = 0; i < 72; i++) { const l = this.lamp(0, -50, 0, { color: 0xffffff, power: 0.05, range: 3, glow: 1, on: false }); l.pool = true; this.dropLamps.push(l); } }
@@ -560,6 +732,14 @@ export class World {
     const g = new THREE.Group(), std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.6, ...o }), steel = std({ color: 0x4a4e55 }), dark = std({ color: 0x1a1c20 }), olive = std({ color: 0x4a5a34, metalness: 0.4 }), poly = std({ color: 0x24262b, metalness: 0.2, roughness: 0.7 }), wood = std({ color: 0x6a4524, metalness: 0.05, roughness: 0.7 }), brass = std({ color: 0xc89a3a, metalness: 0.9, roughness: 0.3 });
     const box = (w, h, d, m, x, y, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
     const cyl = (r, len, m, x, y, z = 0, rTop = r) => { const geo = new THREE.CylinderGeometry(rTop, r, len, 14); geo.rotateZ(-Math.PI / 2); const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); g.add(o); return o; };
+    if (type === 'armor') {   // a bulletproof vest: ballistic panels, plate pockets, shoulder straps and cummerbund
+      const nylon = std({ color: 0x2c3326, roughness: 0.9, metalness: 0.05 }), plate = std({ color: 0x15171a, roughness: 0.4, metalness: 0.5 }), webbing = std({ color: 0x4a5238, roughness: 0.95, metalness: 0 });
+      box(0.07, 0.62, 0.52, nylon, 0, 0, 0); box(0.075, 0.5, 0.36, plate, 0.045, -0.02, 0); box(0.075, 0.5, 0.36, plate, -0.045, -0.02, 0);
+      for (const sz of [-1, 1]) { box(0.08, 0.2, 0.1, nylon, 0, 0.38, sz * 0.2); box(0.085, 0.05, 0.12, webbing, 0, 0.5, sz * 0.2); box(0.1, 0.1, 0.07, webbing, 0.055, -0.3, sz * 0.12); }
+      for (let i = 0; i < 4; i++) box(0.095, 0.012, 0.5, webbing, 0.052, -0.22 + i * 0.1, 0); box(0.05, 0.1, 0.18, nylon, 0.07, 0.15, 0);
+      g.scale.setScalar(1.5); g.rotation.y = -Math.PI / 2; g.position.y = 0.3; const wrap = new THREE.Group(); wrap.add(g); wrap.traverse((o) => { if (o.isMesh) o.castShadow = true; }); return wrap;
+    }
+    if (type === 'medkit') { const k = this.itemModel('health'); k.scale.setScalar(3.4); k.position.y = 0.02; const wrap = new THREE.Group(); wrap.add(k); return wrap; }
     if (type === 'sniper') {
       box(0.42, 0.1, 0.06, poly, -0.36, -0.01); box(0.03, 0.13, 0.065, dark, -0.58, -0.01); box(0.36, 0.075, 0.06, steel, 0.02, 0.0); cyl(0.016, 0.8, steel, 0.55, 0.01); cyl(0.024, 0.12, dark, 0.98, 0.01);
       cyl(0.028, 0.34, dark, 0.04, 0.085); cyl(0.04, 0.09, dark, 0.2, 0.085, 0, 0.032); cyl(0.032, 0.06, dark, -0.15, 0.085); box(0.03, 0.04, 0.03, steel, -0.04, 0.05); box(0.03, 0.04, 0.03, steel, 0.14, 0.05);
@@ -652,6 +832,11 @@ export class World {
         if (!free(x, z)) continue; placed.push({ x, z }); this.pickup(x, y, z, type); break;
       }
     }
+    // a few supplies down in the sewers, for the ones brave enough to go and look
+    if (this.sewerSpawn && this.sewerSpawn.length) {
+      const have = ['pistol', 'shotgun', 'ar', 'sniper', 'minigun', 'rpg'].filter((t) => owned[t]), pool = ['health', 'grenade', ...have, ...have];
+      for (let i = 0; i < 4 && pool.length; i++) { const c = rng.pick(this.sewerSpawn); if (!placed.every((q) => Math.hypot(q.x - c.x, q.z - c.z) > 3.2)) continue; placed.push({ x: c.x, z: c.z }); this.pickup(c.x, SY + 0.12, c.z, rng.pick(pool)); }
+    }
   }
   /** barrels that were shot or blown up come back at the start of every level */
   resetBarrels() { for (const b of this.barrels) { const B = b.bid >= 0 ? this.buildings[b.bid] : null; if (B && !B.alive) continue; b.c.dead = false; b.fuse = -1; b.leak = null; b.mesh.visible = true; b.mesh.position.set(b.x, b.y, b.z); } this.navDirty = true; }
@@ -667,8 +852,8 @@ export class World {
     this.stores = this.stores.filter((s) => s.bid !== B.id); this.stairs = this.stairs.filter((s) => s.bounds.x0 !== B.x0 || s.bounds.z0 !== B.z0);
     for (const b of B.barrels) if (!b.c.dead && b.fuse < 0) { b.fuse = 0.15 + Math.random() * 0.9; b.leak = null; }
     for (const k of this.pickups) if (k.alive && k.y > FH - 0.5 && k.x > B.x0 && k.x < B.x1 && k.z > B.z0 && k.z < B.z1) { k.alive = false; k.mesh.visible = false; if (k.glow) k.glow.on = false; }
-    const dx = B.cx - fromX, dz = B.cz - fromZ, l = Math.hypot(dx, dz) || 1; this.ripping.push({ B, t: 0, vx: dx / l * 9, vz: dz / l * 9, vy: 11, wx: (Math.random() - 0.5) * 1.2, wz: (Math.random() - 0.5) * 1.2 });
-    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));
+    this.shatterBuilding(B, fromX, fromZ);
+    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));   // (their pieces are removed together with the rest below)
     this.navDirty = true;
     if (G) {
       for (const z of G.zombies.list) if (z.alive && z.p.x > B.x0 - 0.5 && z.p.x < B.x1 + 0.5 && z.p.z > B.z0 - 0.5 && z.p.z < B.z1 + 0.5 && z.tier !== 'titan') { z.floor = 0; z.p.y = 0; z.climb = null; }
@@ -678,16 +863,61 @@ export class World {
       const P0 = G.player; if (P0.x > B.x0 && P0.x < B.x1 && P0.z > B.z0 && P0.z < B.z1) G.hurtPlayer(20, B.cx, B.cz);   // debris
     }
   }
-  updateRipping(dt) {
-    for (let i = this.ripping.length - 1; i >= 0; i--) {
-      const r = this.ripping[i], p = r.B.pivot; r.t += dt; r.vy -= 14 * dt; p.position.x += r.vx * dt; p.position.z += r.vz * dt; p.position.y += r.vy * dt; p.rotation.x += r.wx * dt; p.rotation.z += r.wz * dt;
-      if (r.t > 2.4 || p.position.y < -9) { this.group.remove(p); p.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); this.ripping.splice(i, 1); }
+  /** The building is torn apart piece by piece: its walls, floors and roof are cut into chunks (see shatter.js). The side nearest the boss breaks loose first and the
+   *  roof last, each chunk is flung away from the boss, tumbles, bounces and lands as rubble; the thin foundation pad stays where it was. */
+  shatterBuilding(B, fromX, fromZ) {
+    for (const m of B.decals || []) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); } B.decals = [];   // the graffiti and blood just fall away with the walls
+    B.pivot.position.set(B.cx, 0, B.cz); B.pivot.updateMatrixWorld(true);   // (it was shaking a little before the tear)
+    this.spinners = this.spinners.filter((sp) => !B.pivot.children.includes(sp.m));   // spinning props become ordinary flying pieces
+    const dx = B.cx - fromX, dz = B.cz - fromZ, l = Math.hypot(dx, dz) || 1, dir = { x: dx / l, z: dz / l };
+    const info = { cx: B.cx, cz: B.cz, x0: B.x0, x1: B.x1, z0: B.z0, z1: B.z1, H: B.floors * FH + 0.3 };
+    const add = (mesh, c) => {
+      const plan = planChunk(c, info, dir, Math.random);
+      this.debris.push(Object.assign({ mesh, hx: c.hx, hy: c.hy, hz: c.hz, px: c.cx, py: c.cy, pz: c.cz, rx: mesh.rotation.x, ry: mesh.rotation.y, rz: mesh.rotation.z, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, delay: 0, state: plan ? 'wait' : 'stay', age: 0, t: 0, life: 12 + Math.random() * 8, hit: false }, plan || {}));
+    };
+    for (const m of B.meshes) {
+      const g = m.geometry, A = g.attributes, chunks = chunkTriangles(A.position.array, A.normal.array, A.uv ? A.uv.array : null, g.index ? g.index.array : null, 3.0, 1.65, B.x0, B.z0);
+      for (const c of chunks) {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(c.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(c.nor, 3)); if (c.uv) geo.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2));
+        const mesh = new THREE.Mesh(geo, m.material); mesh.castShadow = m.castShadow; mesh.receiveShadow = true; mesh.position.set(c.cx, c.cy, c.cz); this.group.add(mesh); add(mesh, c);
+      }
+      m.parent && m.parent.remove(m); g.dispose();
+    }
+    for (const o of B.pivot.children.slice()) {   // signs, props and the like each fly off as one piece
+      this.group.attach(o); o.rotation.order = 'XYZ'; add(o, { cx: o.position.x, cy: o.position.y, cz: o.position.z, hx: 0.4, hy: 0.4, hz: 0.4 });
+    }
+    this.group.remove(B.pivot);
+  }
+  updateDebris(dt) {
+    if (!this.debris.length) return;
+    const G = this.game, P = G && G.player, U = new THREE.Vector3(0, 1, 0); this.debrisFx -= dt; this.debrisHurt -= dt; this.debrisSnd -= dt; this.debrisShake -= dt; let launched = 0, sx = 0, sz = 0;
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const c = this.debris[i], m = c.mesh; c.age += dt;
+      if (c.state === 'stay') continue;
+      if (c.state === 'wait') {
+        if (c.age < c.delay) { const a = 0.03 * Math.min(1, c.age * 2); m.position.set(c.px + (Math.random() - 0.5) * a, c.py + (Math.random() - 0.5) * a, c.pz + (Math.random() - 0.5) * a); continue; }   // it strains before it gives way
+        c.state = 'fly'; launched++; sx += c.px; sz += c.pz;
+        if (G && Math.random() < 0.6) { G.gore.dust.burst(c.px, c.py, c.pz, U, 2, 1, 5, 80, 0.8, 1.8, 0.8, 1.6); G.gore.rubble.burst(c.px, c.py, c.pz, U, 3, 2, 8, 80, 0.04, 0.1, 0.7, 1.4); }
+      }
+      const hit = stepChunk(c, dt); m.position.set(c.px, c.py, c.pz); m.rotation.set(c.rx, c.ry, c.rz);
+      if (c.state === 'fly') {
+        if (hit > 4 && G && this.debrisFx <= 0) { this.debrisFx = 0.1; const d = Math.hypot(P.x - c.px, P.z - c.pz); G.audio.play('crash', { vol: Math.min(0.9, 0.2 + hit / 18) * Math.max(0.25, 1 - d / 60), pos: { x: c.px, y: 0.5, z: c.pz }, rate: 1 + Math.random() * 0.5 }); G.gore.dust.burst(c.px, 0.2, c.pz, U, 3, 1, 4, 70, 0.6, 1.4, 0.8, 1.6); G.gore.rubble.burst(c.px, 0.3, c.pz, U, 4, 2, 7, 80, 0.04, 0.1, 0.6, 1.2); }
+        if (!c.hit && P && this.debrisHurt <= 0 && G && !G.over && Math.hypot(c.vx, c.vy, c.vz) > 8 && Math.hypot(P.x - c.px, P.z - c.pz) < 1.1 + Math.max(c.hx, c.hz) * 0.8 && Math.abs(c.py - (P.y + 0.9)) < 1.4 + c.hy) { c.hit = true; this.debrisHurt = 0.7; G.hurtPlayer(12, c.px, c.pz); }   // a flying chunk of wall hits you
+      } else if (c.state === 'rest') {
+        c.t += dt; if (c.t > c.life) { const k = 1 - (c.t - c.life) / 1.4; if (k <= 0) { this.group.remove(m); m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); this.debris.splice(i, 1); continue; } m.scale.setScalar(k); }   // rubble crumbles away after a while
+      }
+    }
+    if (launched && G) {
+      if (this.debrisSnd <= 0) { this.debrisSnd = 0.3; G.audio.play('rip', { vol: 0.7, pos: { x: sx / launched, y: 2, z: sz / launched }, jitter: true, rate: 0.8 + Math.random() * 0.5 }); }
+      if (this.debrisShake <= 0) { this.debrisShake = 0.22; const d = Math.hypot(P.x - sx / launched, P.z - sz / launched); G.shake(0.55 * Math.max(0.2, 1 - d / 45), 0.12); }
     }
   }
   /** blocked-cell map of the ground floor, rebuilt whenever a car moved or a building came down */
   rebuildNav0() {
-    const nav = this.nav; nav.b0.fill(0); for (const c of this.colliders) if (!c.dead && c.y1 > 0.45 && c.y0 < 1.8) nav.markBox(nav.b0, c, 0.38, 1);
+    const nav = this.nav; nav.b0.fill(0); nav.bz.fill(0);
+    for (const c of this.colliders) if (!c.dead && c.y1 > 0.45 && c.y0 < 1.8) { nav.markBox(nav.b0, c, 0.38, 1); if (!c.climb) nav.markBox(nav.bz, c, 0.38, 1); }   // bz: the zombies' grid, crates and barriers do not block it
     for (const s of this.stairs) s.dBottom = nav.bfs(nav.b0, s.bi);
+    if (this.manholes.length) this.manholeSurface();
   }
 
   // ---------------- glow sprites (instanced additive quads for every lamp) ----------------
@@ -706,7 +936,7 @@ export class World {
   // ---------------- navigation ----------------
   buildNav() {
     const nav = this.nav, PAD = 0.38;
-    for (const c of this.colliders) if (c.y1 > 0.45 && c.y0 < 1.8) nav.markBox(nav.b0, c, PAD, 1);
+    for (const c of this.colliders) if (c.y1 > 0.45 && c.y0 < 1.8) { nav.markBox(nav.b0, c, PAD, 1); if (!c.climb) nav.markBox(nav.bz, c, PAD, 1); }
     // upper floor: walkable where a slab exists (shrunk a little from its edge)
     for (const s of this.slabRects) {
       const x0 = Math.ceil((s[0] + 0.3 - NAV_O) / CELL - 0.5), x1 = Math.floor((s[1] - 0.3 - NAV_O) / CELL - 0.5), z0 = Math.ceil((s[2] + 0.3 - NAV_O) / CELL - 0.5), z1 = Math.floor((s[3] - 0.3 - NAV_O) / CELL - 0.5);
@@ -717,13 +947,15 @@ export class World {
       s.bi = nav.freeNear(nav.b0, s.bx, s.bz); s.ti = nav.freeNear(nav.b1, s.tx, s.tz);
       s.dBottom = nav.bfs(nav.b0, s.bi); s.dTop = nav.bfs(nav.b1, s.ti);
     }
+    if (this.manholes.length) this.manholeSurface();
   }
   // every walkable cell on a 1 m grid that the player can actually reach: zombies may now crawl out of the ground anywhere on the map
   makeSpawns() {
-    const nav = this.nav, si = nav.freeNear(nav.b0, this.playerStart.x, this.playerStart.z), reach = nav.bfs(nav.b0, si); this.spawn = [];
+    const nav = this.nav, si = nav.freeNear(nav.b0, this.playerStart.x, this.playerStart.z), reach = nav.bfs(nav.b0, si); this.spawn = []; this.spawnInner = []; this.spawnOuter = [];
     for (let j = 0; j < NAV_N; j += 2) for (let i = 0; i < NAV_N; i += 2) {
       const x = nav.center(i), z = nav.center(j); if (Math.abs(x) > 45.5 || Math.abs(z) > 45.5) continue;
-      const idx = j * NAV_N + i; if (nav.b0[idx] || reach[idx] === 32767) continue; this.spawn.push({ x, z });
+      const idx = j * NAV_N + i; if (nav.b0[idx] || reach[idx] === 32767) continue; const pt = { x, z }; this.spawn.push(pt);
+      (Math.max(Math.abs(x), Math.abs(z)) <= INNER_R ? this.spawnInner : this.spawnOuter).push(pt);   // inner = the middle of the map (the plaza and the streets around it)
     }
   }
   // which stairs is this point inside (for upper-floor logic)
@@ -731,25 +963,26 @@ export class World {
 
   // ---------------- per-frame ----------------
   update(dt, t, cam, playerPos) {
-    for (const l of this.lamps) this.updateLamp(l, dt, t);
-    this.updateCars(dt); this.updateRipping(dt); for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
+    this.air ??= new Air(this.scene, Math.round(900 * (this.q.particles ?? 1))); this.air.update(dt, t, cam);
+    for (const l of this.lamps) { this.updateLamp(l, dt, t); if (l.beam) { l.beam.visible = l.f > 0.05; l.beam.material.uniforms.k.value = l.f; } }
+    LIQUID.value = t; this.updateCars(dt); this.updateDebris(dt); if (this.manholes.length) this.updateSewer(dt, t); const under = playerPos.y < -2; for (const sp of this.spinners) sp.m.rotation.y = sp.base + (sp.sway ? Math.sin(t * 0.8) * 0.4 : t * 0.9); const day = this.dayAmt, nightK = 1 - day * 0.97;
     this.lightTimer -= dt;
     if (this.lightTimer <= 0) {
       this.lightTimer = 0.12; const px = playerPos.x, py = playerPos.y, pz = playerPos.z;
       for (const l of this.lamps) l.d = (l.x - px) ** 2 + (l.y - py) ** 2 + (l.z - pz) ** 2;
-      const near = this.lamps.filter((l) => l.on && l.power > 0.3 && l.d < 1600).sort((a, b) => a.d - b.d).slice(0, this.lightPool.length);
+      const near = this.lamps.filter((l) => l.on && l.power > 0.3 && l.d < 1600 && (l.y < -2) === (py < -2)).sort((a, b) => a.d - b.d).slice(0, this.lightPool.length);
       this.lightPool.forEach((pl, i) => { pl.userData.lamp = near[i] || null; });
     }
     for (const pl of this.lightPool) {
       const l = pl.userData.lamp; if (!l) { pl.intensity = 0; continue; }
-      pl.position.set(l.x, l.y, l.z); pl.color.copy(l.color); pl.distance = l.range * 1.4; pl.intensity = l.power * l.f * 38 * nightK;
+      pl.position.set(l.x, l.y, l.z); pl.color.copy(l.color); pl.distance = l.range * 1.4; pl.intensity = l.power * l.f * 38 * (l.y < -2 ? 1 : nightK);
     }
     // glow billboards
     cam.getWorldQuaternion(this.camQuat); const m = this._m, p = this._p, s = this._s, c = this._c;
     for (let i = 0; i < this.lamps.length; i++) {
-      const l = this.lamps[i]; const d2 = (l.x - cam.position.x) ** 2 + (l.z - cam.position.z) ** 2; const vis = l.f > 0.01 && d2 < 70 * 70;
+      const l = this.lamps[i]; const d2 = (l.x - cam.position.x) ** 2 + (l.z - cam.position.z) ** 2; const vis = l.f > 0.01 && d2 < 70 * 70 && (l.y < -2) === under;
       p.set(l.x, l.y, l.z); s.setScalar(vis ? l.glow * (l.ground ? 3.5 : 1.8) : 0); m.compose(p, this.camQuat, s); this.glow.setMatrixAt(i, m);
-      c.copy(l.color).multiplyScalar(l.f * 0.55 * (l.pool ? 1 - day * 0.6 : nightK)); this.glow.setColorAt(i, c);
+      c.copy(l.color).multiplyScalar(l.f * 0.55 * (l.y < -2 ? 1 : l.pool ? 1 - day * 0.6 : nightK)); this.glow.setColorAt(i, c);
       if (l.puddle !== undefined) { c.copy(l.color).multiplyScalar(l.f * 0.22 * nightK); this.puddles.setColorAt(l.puddle, c); }
     }
     this.glow.instanceMatrix.needsUpdate = true; this.glow.instanceColor.needsUpdate = true; this.puddles.instanceColor.needsUpdate = true;
@@ -771,3 +1004,6 @@ export class World {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   }
 }
+
+installDecor(World);
+installSewer(World);

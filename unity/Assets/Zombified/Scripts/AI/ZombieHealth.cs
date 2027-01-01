@@ -3,7 +3,7 @@ using Project.Interfaces;
 
 public class ZombieHealth : MonoBehaviour, IDamageable, IHitReceiver
 {
-    public enum ZombieTier { Regular, Strong, Boss }
+    public enum ZombieTier { Regular, Strong, Boss, Crawler }
 
     [Header("Tier Settings")]
     public ZombieTier tier = ZombieTier.Regular;
@@ -21,7 +21,7 @@ public class ZombieHealth : MonoBehaviour, IDamageable, IHitReceiver
     void OnEnable()
     {
         CancelInvoke();
-        maxHealth = tier == ZombieTier.Boss ? bossHealth : tier == ZombieTier.Strong ? strongHealth : regularHealth;
+        maxHealth = tier == ZombieTier.Boss ? bossHealth : tier == ZombieTier.Strong ? strongHealth : tier == ZombieTier.Crawler ? regularHealth * 0.7f : regularHealth;
         currentHealth = maxHealth; IsDead = false; bleedTimer = 0f;
     }
 

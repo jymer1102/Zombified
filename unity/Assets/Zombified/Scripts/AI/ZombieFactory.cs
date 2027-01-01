@@ -92,6 +92,19 @@ public static class ZombieFactory
             Box(shin[i], new Vector3(0, -0.46f, 0.05f), new Vector3(0.1f, 0.06f, 0.26f), ZMaterials.Get(ZMaterials.Rubber));
         }
 
+        // the CRAWLER has eight limbs: the usual two arms and two legs plus these four extra ones on the ribcage (hidden for every other zombie, see ZombieBody)
+        var extraRoot = Pivot("CrawlerLimbs", torso, Vector3.zero);
+        Transform[] extraUp = new Transform[4], extraLow = new Transform[4]; int li = 0;
+        for (int row = 0; row < 2; row++) for (int s = -1; s <= 1; s += 2)
+        {
+            var mount = Pivot("ExtraMount", extraRoot, new Vector3(0.2f * s, row == 1 ? 0.44f : 0.14f, -0.02f));
+            var up = Pivot("ExtraUpper", mount, Vector3.zero); skins.Add(Limb(up, 0.4f, 0.034f, skin));
+            var low = Pivot("ExtraLower", up, new Vector3(0, -0.4f, 0)); skins.Add(Limb(low, 0.46f, 0.027f, skin));
+            extraUp[li] = up; extraLow[li] = low; li++;
+        }
+        extraRoot.gameObject.SetActive(false);
+        body.extraLimbs = extraRoot.gameObject; body.extraUpper = extraUp; body.extraLower = extraLow;
+
         body.model = model; body.pelvis = pelvis; body.torso = torso; body.head = head;
         body.upperArmL = upperArm[0]; body.upperArmR = upperArm[1]; body.foreArmL = foreArm[0]; body.foreArmR = foreArm[1];
         body.thighL = thigh[0]; body.thighR = thigh[1]; body.shinL = shin[0]; body.shinR = shin[1];

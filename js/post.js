@@ -17,6 +17,8 @@ const GradeShader = {
     vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
     float l = dot(col, vec3(0.299, 0.587, 0.114)); col = mix(vec3(l), col, sat);
     col *= mix(vec3(0.92, 0.98, 1.06), vec3(1.04, 1.0, 0.96), smoothstep(0.0, 0.6, l));
+    col = 0.18 * pow(max(col, 0.0) / 0.18, vec3(1.09));
+    col += vec3(0.0, 0.0035, 0.006) * (1.0 - smoothstep(0.0, 0.25, l));
     col *= 1.0 - smoothstep(0.12, 0.62, d) * vig * 2.2;
     col += (rnd(vUv * 1024.0) - 0.5) * grain;
     gl_FragColor = vec4(col, 1.0);
@@ -33,8 +35,13 @@ export class Post {
     const size = r.getDrawingBufferSize(new THREE.Vector2()); const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: q.msaa });
     this.composer = new EffectComposer(r, rt); this.composer.addPass(new RenderPass(this.scene, this.camera));
     const vm = new RenderPass(this.player.vmScene, this.player.vmCam); vm.clear = false; vm.clearDepth = true; this.composer.addPass(vm);
-    if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.42, 0.7, 0.88); this.composer.addPass(this.bloom); }
+    if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.6, 0.65, 0.86); this.composer.addPass(this.bloom); }
     this.grade = new ShaderPass(GradeShader); this.composer.addPass(this.grade); this.composer.addPass(new OutputPass());
+  }
+  /** the graphics preset changed while playing: throw the old composer away and build the one the new preset wants */
+  rebuild() {
+    if (this.composer) { try { this.composer.dispose(); } catch (e) { /* older three.js: the targets are collected with the composer */ } }
+    this.composer = null; this.bloom = null; this.grade = null; this.build();
   }
   setSize(w, h, pr) { if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h); } }
   render(dt, t) {
